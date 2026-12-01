@@ -27,16 +27,17 @@ from __future__ import annotations
 import json
 import uuid
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from application_sdk.contracts.types import ConnectionRef
-from application_sdk.credentials import CredentialValue
 
 from app.connector import MetabaseApp
 from app.contracts import MetabaseInput, MetabaseOutput
 
 if TYPE_CHECKING:
+    from application_sdk.credentials.ref import CredentialRef
+
     from tests.integration.conftest import AppExecutor
 
 
@@ -52,26 +53,6 @@ _CONNECTION = ConnectionRef.model_validate(
         },
     }
 )
-
-
-def _inline_credentials(creds: dict[str, Any]) -> list[dict[str, CredentialValue]]:
-    """Pack ``{host, port, username, password}`` into the v3 ``[{key, value}]`` shape.
-
-    The entry point routes these through the SDK's ``route_credentials`` and
-    each task reads them back with ``resolve_credential_raw_or_inline``, so
-    flat keys and the HTTP layer's ``extra.``-prefixed keys both reach
-    ``parse_metabase_credentials`` correctly.
-
-    Using the inline path keeps the test scope on the extraction workflow
-    rather than CredentialRef → secret-store resolution (covered in
-    ``tests/unit/test_credentials.py``).
-    """
-    return [
-        {"key": "host", "value": str(creds["host"])},
-        {"key": "port", "value": str(creds["port"])},
-        {"key": "username", "value": str(creds["username"])},
-        {"key": "password", "value": str(creds["password"])},
-    ]
 
 
 def _transformed_file(store_root: Path, result: MetabaseOutput, typename: str) -> Path:
@@ -113,7 +94,7 @@ class TestMetabaseExtraction:
     async def extraction_result(
         self,
         metabase_executor: "AppExecutor",
-        metabase_credentials: dict[str, Any],
+        metabase_credential_ref: "CredentialRef",
     ) -> MetabaseOutput:
         """Execute one extraction against the seeded testcontainer Metabase."""
         return cast(
@@ -122,7 +103,7 @@ class TestMetabaseExtraction:
                 MetabaseApp,
                 MetabaseInput(
                     workflow_id="integration-happy-path",
-                    credentials=_inline_credentials(metabase_credentials),
+                    metabase_credential=metabase_credential_ref,
                     connection=_CONNECTION,
                 ),
                 # MetabaseApp is multi-entry-point — without ``entry_point``
