@@ -15,11 +15,12 @@ same shape, just different counts. The Metabase image is pinned to the version
 the full-DAG e2e overlay uses (``.github/e2e/e2e-full-docker-compose.yaml``) —
 bump them together.
 
-The workflow input passes credentials INLINE (``credentials=[...]``) rather than
-via a ``CredentialRef``, so the test bypasses secret-store resolution entirely —
-keeps the integration assertion focused on the extraction workflow itself,
-independent of credential plumbing (which is unit-tested in
-``tests/unit/test_credentials.py``).
+The workflow input passes credentials the way a deployed run does: a
+``CredentialRef`` on ``metabase_credential`` (``metabase_credential_ref``),
+resolved from the kit's ``MockSecretStore``, which ``integration_secrets`` seeds
+with the testcontainer's credential. Inline ``credentials=[...]`` is stripped by
+``/start`` in a deployed run, and the SDK's preflight gate resolves only
+references, so an inline-only input reaches the gate with no credentials.
 
 Integration tests ALWAYS use a local testcontainer — there's no external-Metabase
 escape hatch. If Docker isn't available the suite skips with a clear message.
@@ -39,11 +40,13 @@ import os
 os.environ.setdefault("ATLAN_APPLICATION_NAME", "metabase")
 os.environ.setdefault("ATLAN_DEPLOYMENT_NAME", "ci")
 
+import json  # noqa: E402
 import time  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
 from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
+from application_sdk.credentials.ref import CredentialRef, basic_ref  # noqa: E402
 from application_sdk.observability.logger_adaptor import get_logger  # noqa: E402
 from application_sdk.testing.integration.fixtures import *  # noqa: E402, F403
 from application_sdk.testing.integration.fixtures import AppExecutor  # noqa: E402
@@ -79,6 +82,31 @@ def integration_app_cls() -> type[MetabaseApp]:
 @pytest.fixture(scope="session")
 def integration_source(metabase_credentials: dict[str, Any]) -> dict[str, Any]:
     return metabase_credentials
+
+
+CREDENTIAL_NAME = "metabase-basic-cred"
+
+
+@pytest.fixture(scope="session")
+def integration_secrets(metabase_credentials: dict[str, Any]) -> dict[str, str]:
+    """Seed ``MockSecretStore`` with the testcontainer's basic credential."""
+    return {
+        CREDENTIAL_NAME: json.dumps(
+            {
+                "host": str(metabase_credentials["host"]),
+                "port": str(metabase_credentials["port"]),
+                "username": str(metabase_credentials["username"]),
+                "password": str(metabase_credentials["password"]),
+                "authType": "basic",
+            }
+        )
+    }
+
+
+@pytest.fixture(scope="session")
+def metabase_credential_ref() -> CredentialRef:
+    """Named ref matching the ``integration_secrets`` seed."""
+    return basic_ref(CREDENTIAL_NAME)
 
 
 @pytest.fixture(scope="session")
