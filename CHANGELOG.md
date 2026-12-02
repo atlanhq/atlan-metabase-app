@@ -1,5 +1,32 @@
 # Changelog
 
+## v2.4.10 (December 02, 2026)
+
+Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.4.9...v2.4.10
+
+### Chores
+
+- lock file maintenance (#901) (by @atlan-app-fleet[bot] in [aab388e](https://github.com/atlanhq/atlan-metabase-app/commit/aab388e))
+- lock file maintenance (#903) (by @atlan-app-fleet[bot] in [43e990a](https://github.com/atlanhq/atlan-metabase-app/commit/43e990a))
+- lock file maintenance (#904) (by @atlan-app-fleet[bot] in [f71fec4](https://github.com/atlanhq/atlan-metabase-app/commit/f71fec4))
+- update atlan framework dependencies (#905) (by @atlan-app-fleet[bot] in [46bebda](https://github.com/atlanhq/atlan-metabase-app/commit/46bebda))
+- lock file maintenance (#907) (by @atlan-app-fleet[bot] in [8be38ba](https://github.com/atlanhq/atlan-metabase-app/commit/8be38ba))
+- lock file maintenance (#908) (by @atlan-app-fleet[bot] in [ecbb4a1](https://github.com/atlanhq/atlan-metabase-app/commit/ecbb4a1))
+- lock file maintenance (#909) (by @atlan-app-fleet[bot] in [7907c96](https://github.com/atlanhq/atlan-metabase-app/commit/7907c96))
+- lock file maintenance (#910) (by @atlan-app-fleet[bot] in [b75852f](https://github.com/atlanhq/atlan-metabase-app/commit/b75852f))
+- lock file maintenance (#911) (by @atlan-app-fleet[bot] in [ed46e0e](https://github.com/atlanhq/atlan-metabase-app/commit/ed46e0e))
+- lock file maintenance (#912) (by @atlan-app-fleet[bot] in [287e5d7](https://github.com/atlanhq/atlan-metabase-app/commit/287e5d7))
+- lock file maintenance (#913) (by @atlan-app-fleet[bot] in [3075531](https://github.com/atlanhq/atlan-metabase-app/commit/3075531))
+- lock file maintenance (#915) (by @atlan-app-fleet[bot] in [dc10196](https://github.com/atlanhq/atlan-metabase-app/commit/dc10196))
+- update dependency app-contract-toolkit to v0.40.0 (#914) (by @atlan-app-fleet[bot] in [afc97ba](https://github.com/atlanhq/atlan-metabase-app/commit/afc97ba))
+- update atlan framework dependencies (#916) (by @atlan-app-fleet[bot] in [5122c47](https://github.com/atlanhq/atlan-metabase-app/commit/5122c47))
+- lock file maintenance (#919) (by @atlan-app-fleet[bot] in [cbfe406](https://github.com/atlanhq/atlan-metabase-app/commit/cbfe406))
+
+### Other Changes
+
+- test(integration): pass the workflow credential as a CredentialRef, as a deployed run does [FND-5677] (#918) (by @cmgrote in [1845a06](https://github.com/atlanhq/atlan-metabase-app/commit/1845a06))
+
+
 ## v2.4.9 (November 25, 2026)
 
 Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.4.8...v2.4.9
