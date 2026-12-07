@@ -1,6 +1,6 @@
 # Metabase Connector
 
-Crawls Collections, Dashboards, Questions, and Question↔Dashboard relationships from a Metabase instance and publishes them to Atlan. Native-SQL Metabase questions also produce ARS 2.0 cross-connector lineage edges to upstream tables/columns in the underlying database connector (Snowflake, Postgres, BigQuery, MySQL, …).
+Crawls Collections, Dashboards, Questions, and Question↔Dashboard relationships from a Metabase instance and publishes them to Atlan. Questions with SQL (native, or GUI questions compiled to SQL by Metabase) also get lineage from the upstream tables and columns in the underlying database connector (Snowflake, Postgres, BigQuery, MySQL, …), built by Keifu in the Query Intelligence app.
 
 ---
 
@@ -9,10 +9,10 @@ Crawls Collections, Dashboards, Questions, and Question↔Dashboard relationship
 1. **Extract** — fetches collections, dashboards, questions (cards), and databases from Metabase's REST API into per-entity JSONL files under `raw/`.
 2. **Filter** — applies `include_collections` / `exclude_collections` to drop personal collections and anything outside the selection; cascades to dashboards and questions by collection id.
 3. **Detail-fetch** — per-id calls for each filtered dashboard (ordered cards), database (schemas/tables), and question (native SQL string).
-4. **Enrich** — joins the streams, stamps `metabaseQuery` / `metabaseSourceDatabaseName` / `metabaseSourceSchemaName` onto each question (the keys QueryIntelligence reads), and emits `BIProcess` records for pinned-card relationships.
+4. **Enrich** — joins the streams, stamps `metabaseQuery` / `metabaseSourceDatabaseName` / `metabaseSourceSchemaName` onto each question, and emits `BIProcess` records for pinned-card relationships.
 5. **Transform** — runs each record through a typed pyatlan asset mapper and writes the final Atlas JSON to `transformed/<TYPENAME>/result-0.json`.
 6. **Upload** — `self.upload(UploadInput(...))` ships the `transformed/` tree to object storage; the prefix is handed to the Automation Engine's publish node.
-7. **Build cross-connector lineage** — `extract_lineage` (second entrypoint) reads the QueryIntelligence app's parsed-SQL NDJSON, builds ARS 2.0 `Process` + `ColumnProcess` records with PARTIAL_OBJECT / PARTIAL_FIELD references, and uploads the staged NDJSON for `lineage-publish` to resolve against the owning connector.
+7. **Lineage records** — writes one Keifu record per SQL-backed question (its SQL, dialect and default database/schema, targeting the question) to `lineage-input/`. The DAG's `qi` node (Keifu) resolves them after the asset publish and writes `Process` / `ColumnProcess` to `lineage-output/`, which `lineage-publish` publishes.
 
 ### Assets produced
 
@@ -22,7 +22,7 @@ Crawls Collections, Dashboards, Questions, and Question↔Dashboard relationship
 | Dashboard | `MetabaseDashboard` | `{connection_qn}/dashboard/{id}` | 1 per dashboard in selected collections |
 | Question | `MetabaseQuestion` | `{connection_qn}/question/{id}` | 1 per card in selected collections |
 | BI process | `BIProcess` | `{connection_qn}/bi-process/{question_id}/{dashboard_id}` | 1 per pinned card on a dashboard |
-| Process / ColumnProcess (ARS 2.0) | `Process` / `ColumnProcess` | hash-based; PARTIAL_OBJECT / PARTIAL_FIELD refs to upstream | Built by the platform's QueryIntelligence node, finalized by `extract_lineage` |
+| Process / ColumnProcess | `Process` / `ColumnProcess` | `{connection_qn}/process/{hash of question QN}` | Built by Keifu: 1 Process per question with resolved upstream tables, 1 ColumnProcess (upstream columns → question) |
 
 ---
 
@@ -67,17 +67,7 @@ Per-task inputs (`FetchInput`, `FilterInput`, `FetchDetailInput`, `ProcessInput`
 creates its own scratch directory and every hand-off travels as a
 `FileReference`, so no working directory is passed in. Payloads that still
 carry these fields are accepted and the fields are ignored. The same
-applies to `output_path` on `MetabaseLineageInput` and `MetabaseOutput`.
-
-### `extract_lineage` input fields ([`MetabaseLineageInput`](app/contracts.py))
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `workflow_id` | `str` | `""` | Temporal workflow id. |
-| `connection` | `ConnectionRef` | empty | Same connection as `extract_metadata`. |
-| `connection_qualified_name` | `str` | `""` | Threaded from `extract_metadata.outputs.connection_qualified_name`. |
-| `view_lineage_input_prefix` | `str` | `""` | Object-store prefix where the QueryIntelligence node wrote parsed-SQL NDJSON. |
-| `output_prefix` | `str` | `""` | Object-store prefix for the `lineage-stage/` upload. |
+applies to `output_path` on `MetabaseOutput`.
 
 ---
 
@@ -89,24 +79,14 @@ applies to `output_path` on `MetabaseLineageInput` and `MetabaseOutput`.
 |---|---|---|
 | `transformed_data_prefix` | `str` | Object-store prefix of the uploaded `transformed/` tree. Read by the publish node. |
 | `connection_qualified_name` | `str` | Echoed from `input.connection`. Used to scope downstream state buckets. |
-| `view_lineage_output_prefix` | `str` | Prefix the QueryIntelligence node will write parsed-SQL output to. Threaded into `extract_lineage`. |
+| `connection_name` | `str` | Echoed from `input.connection`. Stamped on Keifu's lineage entities. |
 | `publish_state_prefix` | `str` | Blue-green publish state prefix derived under `persistent-artifacts/`. |
 | `current_state_prefix` | `str` | Current-state cache prefix derived under `argo-artifacts/`. |
 | `lineage_publish_state_prefix` | `str` | Lineage-scoped publish state prefix. |
 | `lineage_current_state_prefix` | `str` | Lineage-scoped current-state cache prefix. |
-| `lineage_stage_prefix` | `str` | Prefix `extract_lineage` will upload its staged NDJSON to. |
+| `lineage_input_prefix` | `str` | Prefix of the uploaded Keifu records (`lineage-input/`). Read by the `qi` node. |
+| `lineage_output_prefix` | `str` | Prefix Keifu writes `Process` / `ColumnProcess` to. Read by the lineage-publish node. |
 | `total_records` | `int` | Total transformed assets across the four typenames. |
-
-### `extract_lineage` output fields ([`MetabaseLineageOutput`](app/contracts.py))
-
-| Field | Type | Description |
-|---|---|---|
-| `lineage_stage_prefix` | `str` | Object-store prefix of the uploaded `lineage-stage/` tree. Read by the lineage-publish node. |
-| `connection_qualified_name` | `str` | Echoed for state-bucket scoping. |
-| `lineage_publish_state_prefix` | `str` | Lineage-scoped publish state prefix. |
-| `lineage_current_state_prefix` | `str` | Lineage-scoped current-state cache prefix. |
-| `process_count` | `int` | Number of `Process` records emitted. |
-| `column_process_count` | `int` | Number of `ColumnProcess` records emitted. |
 
 ---
 

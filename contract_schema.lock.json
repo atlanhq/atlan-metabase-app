@@ -499,6 +499,13 @@
     },
     {
       "contract": "MetabaseOutput",
+      "field": "connection_name",
+      "required": false,
+      "status": "active",
+      "type": "str"
+    },
+    {
+      "contract": "MetabaseOutput",
       "field": "connection_qualified_name",
       "required": false,
       "status": "active",
@@ -520,6 +527,20 @@
     },
     {
       "contract": "MetabaseOutput",
+      "field": "lineage_input_prefix",
+      "required": false,
+      "status": "active",
+      "type": "str"
+    },
+    {
+      "contract": "MetabaseOutput",
+      "field": "lineage_output_prefix",
+      "required": false,
+      "status": "active",
+      "type": "str"
+    },
+    {
+      "contract": "MetabaseOutput",
       "field": "lineage_publish_state_prefix",
       "required": false,
       "status": "active",
@@ -529,7 +550,7 @@
       "contract": "MetabaseOutput",
       "field": "lineage_stage_prefix",
       "required": false,
-      "status": "active",
+      "status": "deprecated",
       "type": "str"
     },
     {
@@ -585,7 +606,7 @@
       "contract": "MetabaseOutput",
       "field": "view_lineage_output_prefix",
       "required": false,
-      "status": "active",
+      "status": "deprecated",
       "type": "str"
     },
     {

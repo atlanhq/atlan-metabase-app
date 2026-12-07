@@ -11,6 +11,9 @@ tests can exercise the wire shape the validator is designed to handle.
 
 from __future__ import annotations
 
+import json
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -21,6 +24,7 @@ from app.contracts import (
     FetchInput,
     FilterInput,
     MetabaseInput,
+    MetabaseOutput,
     ProcessInput,
 )
 
@@ -129,3 +133,28 @@ class TestCredentialsPayloadSafety:
             assert task.inline_credentials == {"extra.username": "u"}
             with pytest.raises(ValidationError):
                 model(inline_credentials={"hosts": ["a", "b"]})  # type: ignore[dict-item]
+
+
+class TestLineageDag:
+    """The generated DAG runs Keifu after the asset publish, off the extract outputs."""
+
+    @pytest.fixture
+    def dag(self) -> dict:
+        manifest = Path(__file__).parents[2] / "app" / "generated" / "manifest.json"
+        return json.loads(manifest.read_text())["dag"]
+
+    def test_keifu_runs_after_publish_and_feeds_lineage_publish(self, dag) -> None:
+        qi = dag["qi"]["inputs"]
+        assert qi["workflow_type"] == "KeifuWorkflow"
+        assert dag["qi"]["depends_on"] == {"node_id": "publish", "tag": "success"}
+        assert qi["args"]["create-partial-assets"] is False
+        lineage_args = dag["lineage-publish"]["inputs"]["args"]
+        assert lineage_args["transformed_data_prefix"] == qi["args"]["output-prefix"]
+        assert lineage_args["connection_cache_enabled"] is False
+        assert lineage_args["connection_cache_via_app_enabled"] is False
+        assert set(dag) == {"extract", "publish", "qi", "lineage-publish"}
+
+    def test_every_extract_output_the_dag_reads_exists(self, dag) -> None:
+        paths = re.findall(r"\$\.extract\.outputs\.(\w+)", json.dumps(dag))
+        assert paths
+        assert set(paths) <= set(MetabaseOutput.model_fields)

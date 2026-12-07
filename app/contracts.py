@@ -157,16 +157,16 @@ class MetabaseInput(Input):
 class MetabaseOutput(Output):
     """Output from the ``extract_metadata`` @entrypoint.
 
-    Field naming matches what the platform's PublishNode, QueryIntelligenceNode
+    Field naming matches what the platform's PublishNode, Keifu (QI) node
     and LineagePublishNode JSONPath-thread off of:
 
     - ``transformed_data_prefix`` — where the ``transformed/`` tree was
-      uploaded; read by the QI node (``inputPrefix``) and the PublishNode
-      (``transformed_data_prefix``).
-    - ``connection_qualified_name`` — read by every downstream node that
-      needs to scope state buckets per connection.
-    - ``view_lineage_output_prefix`` — where the QI node will WRITE its
-      parsed-SQL output. Forwarded as input to ``extract_lineage``.
+      uploaded; read by the PublishNode (``transformed_data_prefix``).
+    - ``connection_qualified_name`` / ``connection_name`` — read by every
+      downstream node that needs to scope state buckets per connection.
+    - ``lineage_input_prefix`` / ``lineage_output_prefix`` — Keifu reads its
+      records from the first and writes Process / ColumnProcess to the
+      second, which the LineagePublishNode publishes.
     - ``publish_state_prefix`` / ``current_state_prefix`` — read by
       PublishNode; auto-derived under ``persistent-artifacts/`` and
       ``argo-artifacts/`` respectively.
@@ -182,60 +182,18 @@ class MetabaseOutput(Output):
 
     transformed_data_prefix: str = ""
     connection_qualified_name: str = ""
-    view_lineage_output_prefix: str = ""
+    connection_name: str = ""
     publish_state_prefix: str = ""
     current_state_prefix: str = ""
+    lineage_input_prefix: str = ""
+    lineage_output_prefix: str = ""
     lineage_publish_state_prefix: str = ""
     lineage_current_state_prefix: str = ""
+    # Deprecated, never set: the QI parse output and ARS staging prefixes Keifu replaced.
+    view_lineage_output_prefix: str = ""
     lineage_stage_prefix: str = ""
     total_records: int = 0
     residual_failures: FileReference | None = None
-
-
-# ---------------------------------------------------------------------------
-# extract_lineage @entrypoint contracts
-# ---------------------------------------------------------------------------
-
-
-class MetabaseLineageInput(Input):
-    """Input for the ``extract_lineage`` @entrypoint.
-
-    Reads the QueryIntelligence app's parsed-SQL output (NDJSON or parquet)
-    from ``view_lineage_input_prefix`` and produces Process + ColumnProcess
-    NDJSON records at ``lineage_stage_prefix`` for LineagePublishNode to
-    consume.
-
-    Threaded by JSONPath from the metadata entrypoint's output via
-    ``$.extract.outputs.view_lineage_output_prefix`` (QI's output) and
-    ``$.extract.outputs.connection_qualified_name``.
-    """
-
-    workflow_id: str = ""
-    connection: ConnectionRef = Field(default_factory=ConnectionRef)
-    connection_qualified_name: str = ""
-
-    # QI app writes its parsed-SQL output here; we read it.
-    view_lineage_input_prefix: str = ""
-
-    output_prefix: str = ""
-
-
-class MetabaseLineageOutput(Output):
-    """Output from the ``extract_lineage`` @entrypoint.
-
-    Field names match what the LineagePublishNode JSONPath-threads off of:
-    - ``lineage_stage_prefix`` — where the NDJSON output lives.
-    - ``connection_qualified_name`` — for state-bucket scoping.
-    - ``lineage_publish_state_prefix`` / ``lineage_current_state_prefix`` —
-      auto-derived blue-green cache paths scoped to lineage.
-    """
-
-    lineage_stage_prefix: str = ""
-    connection_qualified_name: str = ""
-    lineage_publish_state_prefix: str = ""
-    lineage_current_state_prefix: str = ""
-    process_count: int = 0
-    column_process_count: int = 0
 
 
 # ---------------------------------------------------------------------------
@@ -356,34 +314,18 @@ class ProcessOutput(Output):
     total_records: int = 0
 
 
-class BuildLineageInput(Input):
-    """Input for ``build_lineage_records`` — the file-I/O half of extract_lineage.
+class LineageInputTaskInput(Input):
+    """Input for ``build_lineage_input`` — the enriched questions to turn into Keifu records."""
 
-    Lives in a ``@task`` (not the entrypoint) so file reads/writes happen in
-    an activity rather than inside Temporal's workflow sandbox, which blocks
-    built-in ``open()``.
-    """
-
-    # QI parsed-SQL NDJSON, downloaded by the entrypoint from
-    # ``view_lineage_input_prefix``. Carried as a FileReference, not a local
-    # path string: the download runs as its own activity, so its local
-    # directory exists on that activity's pod and this task may run on
-    # another. The interceptor materialises the ref before the task body runs.
-    qi_records: FileReference | None = None
+    questions_processed_file: FileReference | None = None
     connection_qualified_name: str = ""
-    connection_name: str = ""
 
 
-class BuildLineageOutput(Output):
-    """Output for ``build_lineage_records``."""
+class LineageInputTaskOutput(Output):
+    """Output for ``build_lineage_input`` — the ``lineage-input/`` directory and its record count."""
 
-    # The staged lineage tree, as a reference rather than a local path: the
-    # entrypoint uploads it, and the entrypoint does not share this task's
-    # filesystem. The interceptor persists the ref when the task completes,
-    # so the upload has a durable source even cross-pod.
-    stage: FileReference | None = None
-    process_count: int = 0
-    column_process_count: int = 0
+    lineage_input: FileReference | None = None
+    record_count: int = 0
 
 
 class TransformTaskInput(Input):
@@ -419,12 +361,8 @@ class TransformTaskOutput(Output):
 
 # Mapping from transformer typename to subdirectory under ``processed/``.
 #
-# Process + ColumnProcess (SQL-parsed lineage) are produced by the
-# QueryIntelligence app downstream — see ``contract/app.pkl`` ``extraNodes``.
-# This connector emits only the 4 entity types it owns; QI consumes
-# ``attributes.metabaseQuery`` / ``attributes.metabaseSourceDatabaseName`` /
-# ``attributes.metabaseSourceSchemaName`` from the transformed
-# MetabaseQuestion output to build lineage.
+# Process + ColumnProcess (SQL lineage) are produced by Keifu downstream from
+# the ``lineage-input/`` records — see ``contract/app.pkl`` ``extraNodes``.
 TYPENAME_TO_PROCESS_DIR: dict[str, str] = {
     "METABASECOLLECTION": "collections",
     "METABASEDASHBOARD": "dashboards",

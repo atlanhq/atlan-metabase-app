@@ -25,7 +25,6 @@ from application_sdk.app import App, entrypoint, task
 from application_sdk.contracts.base import OutputStatus
 from application_sdk.contracts.storage import (
     DeclaredFile,
-    DownloadInput,
     UploadInput,
     UploadRefsInput,
 )
@@ -49,8 +48,6 @@ from app.asset_mapper import (
 from app.client import MetabaseApiClient, build_client
 from app.contracts import (
     TRANSFORM_ASSET_TYPES,
-    BuildLineageInput,
-    BuildLineageOutput,
     CollectResidualsInput,
     CollectResidualsOutput,
     FetchDetailInput,
@@ -58,9 +55,9 @@ from app.contracts import (
     FetchOutput,
     FilterInput,
     FilterOutput,
+    LineageInputTaskInput,
+    LineageInputTaskOutput,
     MetabaseInput,
-    MetabaseLineageInput,
-    MetabaseLineageOutput,
     MetabaseOutput,
     ProcessInput,
     ProcessOutput,
@@ -86,9 +83,7 @@ from app.extracts.process import (
 )
 from app.extracts.questions import fetch_question_queries, fetch_questions_summaries
 from app.handler import MetabaseHandler  # noqa: F401 — registers handler
-from app.lineage.ars_builder import build_column_process, build_process, process_hash
-from app.lineage.qi_reader import _question_name as _qi_question_name
-from app.lineage.qi_reader import iter_qi_records, parse_qi_record
+from app.lineage.keifu_records import build_etl_record
 from app.paths import (
     processed_file,
     raw_file,
@@ -156,58 +151,21 @@ def _write_transformed_records(
     return count
 
 
-def _build_process_records(
-    qi_local_path: str, connection_qualified_name: str, connection_name: str
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """Parse QI NDJSON output into Process + ColumnProcess records (sync helper).
-
-    ``iter_qi_records`` walks the QI output directory tree doing blocking
-    ``Path.read_text()`` per file, and the per-record parse/build calls are
-    pure CPU work — both scale with the tenant's QI output size. A sync
-    generator can't be handed to ``self.run_in_thread`` mid-iteration, so the
-    whole loop is materialized here and ``build_lineage_records`` offloads
-    this single call instead of iterating directly on the event loop.
-    """
-    processes: list[dict[str, Any]] = []
-    column_processes: list[dict[str, Any]] = []
-
-    for record in iter_qi_records(qi_local_path):
-        query_id, sql, source_tables, source_columns = parse_qi_record(record)
-        if not query_id:
-            continue
-        # QI emits the source-question qualifiedName at
-        # extra.attributes.qualifiedName (current) or top-level
-        # QUERY_ID (legacy). Format is
-        # ``default/metabase/<conn>/questions/<id>``; the trailing id
-        # is what builds the BIProcess QN.
-        question_id = query_id.rsplit("/", 1)[-1]
-        question_name = _qi_question_name(record) or query_id
-
-        process = build_process(
-            connection_qualified_name=connection_qualified_name,
-            connection_name=connection_name,
-            question_id=question_id,
-            question_name=question_name,
-            sql=sql,
-            source_tables=source_tables,
+def _write_lineage_input(
+    out_file: str, questions: list[dict[str, Any]], connection_qualified_name: str
+) -> int:
+    """Build one Keifu record per eligible question and write them as NDJSON."""
+    records = [
+        record
+        for raw in questions
+        if (
+            record := build_etl_record(
+                QuestionRecord.from_dict(raw), connection_qualified_name
+            )
         )
-        if process is None:
-            continue
-        processes.append(process)
-
-        cp = build_column_process(
-            connection_qualified_name=connection_qualified_name,
-            connection_name=connection_name,
-            question_id=question_id,
-            question_name=question_name,
-            sql=sql,
-            source_columns=source_columns,
-            parent_process_hash=process_hash(question_id, sql),
-        )
-        if cp is not None:
-            column_processes.append(cp)
-
-    return processes, column_processes
+    ]
+    write_jsonl(out_file, records)
+    return len(records)
 
 
 # ---------------------------------------------------------------------------
@@ -596,7 +554,7 @@ class MetabaseApp(App):
         ``residual/<producer>/failures.jsonl`` so every producer keeps its
         own file. The returned directory reference is what the entrypoint
         uploads — the same stage-then-upload shape as
-        ``build_lineage_records``.
+        ``build_lineage_input``.
         """
         if not input.residual_files:
             return CollectResidualsOutput()
@@ -616,13 +574,9 @@ class MetabaseApp(App):
     # ------------------------------------------------------------------
     # TRANSFORM @task — called once per asset typename from run()
     # ------------------------------------------------------------------
-    # SQL lineage (Process / ColumnProcess) is NOT produced here. It is
-    # produced by the QueryIntelligence app downstream, which consumes
-    # ``attributes.metabaseQuery`` (the SQL string), and
-    # ``attributes.metabaseSourceDatabaseName`` /
-    # ``attributes.metabaseSourceSchemaName`` (the catalog/schema scope)
-    # from the transformed MetabaseQuestion output. See the ``extraNodes``
-    # block in ``contract/app.pkl``.
+    # SQL lineage (Process / ColumnProcess) is NOT produced here: Keifu builds
+    # it downstream from the records ``build_lineage_input`` writes. See the
+    # ``extraNodes`` block in ``contract/app.pkl``.
 
     @task(timeout_seconds=1800)
     async def transform_data(self, input: TransformTaskInput) -> TransformTaskOutput:
@@ -701,13 +655,35 @@ class MetabaseApp(App):
             output_file=FileReference.from_local(out_file, tier=StorageTier.RETAINED),
         )
 
+    @task(timeout_seconds=1800)
+    async def build_lineage_input(
+        self, input: LineageInputTaskInput
+    ) -> LineageInputTaskOutput:
+        """Write one Keifu record per SQL-backed question to ``lineage-input/``."""
+        questions = await self.run_in_thread(
+            read_jsonl,
+            input.questions_processed_file.local_path
+            if input.questions_processed_file
+            else "",
+        )
+        lineage_dir = os.path.join(task_scratch_dir("lineage-input"), "lineage-input")
+        count = await self.run_in_thread(
+            _write_lineage_input,
+            os.path.join(lineage_dir, "chunk-0.json"),
+            questions,
+            input.connection_qualified_name,
+        )
+        logger.info("build_lineage_input: wrote %d records", count)
+        return LineageInputTaskOutput(
+            lineage_input=FileReference.from_local(
+                lineage_dir, tier=StorageTier.RETAINED
+            ),
+            record_count=count,
+        )
+
     # ==================================================================
-    # @entrypoint methods
+    # @entrypoint
     # ==================================================================
-    # Two entrypoints — declared in contract/app.pkl as separate DAG nodes:
-    #   1. extract_metadata — Collection/Dashboard/Question/BIProcess
-    #   2. extract_lineage  — Process/ColumnProcess (cross-connector, runs
-    #                         after the platform's QueryIntelligenceNode)
 
     @entrypoint
     async def extract_metadata(  # type: ignore[override]
@@ -727,8 +703,7 @@ class MetabaseApp(App):
           8. Deliver the ``transformed/`` declaration to one object-store
              prefix via ``App.upload_refs`` (verified against the refs the
              transform tasks returned)
-          9. Compute lineage-publish state prefixes for the downstream
-             LineagePublishNode (no upload yet — that's extract_lineage's job)
+          9. Write and upload the Keifu ``lineage-input/`` records
          10. Return MetabaseOutput
         """
         # Resolve credentials ONCE and thread through every @task input.
@@ -770,8 +745,8 @@ class MetabaseApp(App):
         # extract_individual_databases is run for parity with the v2
         # marketplace-scripts pipeline (and to keep ``raw/database_metadata/``
         # available in the artifact bundle for diagnostics). Its result file
-        # is not consumed downstream — the QueryIntelligence app resolves
-        # source tables against Atlan-known assets directly, not against
+        # is not consumed downstream — Keifu resolves source tables against
+        # Atlan-known assets directly, not against
         # raw Metabase database metadata. Its result is kept only for the
         # failures it tolerated (fanned in with the others below).
         database_details = await self.extract_individual_databases(
@@ -807,14 +782,6 @@ class MetabaseApp(App):
                 connection_qualified_name=input.connection.attributes.qualified_name,
             )
         )
-
-        # SQL lineage (Process / ColumnProcess) is produced downstream by
-        # the QueryIntelligenceNode in the DAG — see contract/app.pkl
-        # ``extraNodes``. The QI node consumes ``attributes.metabaseQuery``
-        # (the SQL string), ``attributes.metabaseSourceDatabaseName``, and
-        # ``attributes.metabaseSourceSchemaName`` from this app's
-        # transformed MetabaseQuestion output to resolve table refs against
-        # source assets already crawled by their owning connector.
 
         # --- 7. Transform (fan-out) ------------------------------------
         connection_qn = input.connection.attributes.qualified_name
@@ -905,7 +872,7 @@ class MetabaseApp(App):
         # of tasks that happened to run here, so a fanned-out run could lose
         # them and report SUCCESS over a gap. collect_residuals gathers the
         # references into one tree and the upload makes it durable, the same
-        # stage-then-upload shape extract_lineage uses. Absent when nothing
+        # stage-then-upload shape build_lineage_input uses. Absent when nothing
         # was tolerated.
         residual_files = {
             out.typename: out.residual_file
@@ -938,18 +905,28 @@ class MetabaseApp(App):
                 )
                 residual_failures = residual_upload.ref
 
-        # --- 9. Compute lineage path prefixes for downstream nodes ----
-        # The QueryIntelligenceNode writes to `view_lineage_output_prefix`;
-        # extract_lineage reads from it. LineagePublishNode reads its blue-
-        # green + current-state buckets from these.
-        view_lineage_output_prefix = (
-            f"artifacts/apps/metabase/workflows/{input.workflow_id}/"
-            f"{self.run_id}/view-lineage"
+        # --- 9. Keifu lineage-input/ ------------------------------------
+        # Uploaded even when empty: Keifu then emits nothing and the lineage
+        # publish retires lineage of questions that lost their SQL.
+        run_prefix = (
+            f"artifacts/apps/metabase/workflows/{input.workflow_id}/{self.run_id}"
         )
-        lineage_stage_prefix = (
-            f"artifacts/apps/metabase/workflows/{input.workflow_id}/"
-            f"{self.run_id}/lineage-stage"
+        lineage = await self.build_lineage_input(
+            LineageInputTaskInput(
+                questions_processed_file=processed.questions_processed_file,
+                connection_qualified_name=connection_qn,
+            )
         )
+        lineage_input_prefix = f"{run_prefix}/lineage-input"
+        if lineage.lineage_input is not None:
+            await self.upload(
+                UploadInput(
+                    ref=lineage.lineage_input,
+                    local_path=lineage.lineage_input.local_path or "",
+                    storage_path=lineage_input_prefix,
+                    tier=StorageTier.RETAINED,
+                )
+            )
         publish_state_prefix = (
             f"persistent-artifacts/apps/atlan-publish-app/state/"
             f"{connection_qn}/publish-state"
@@ -980,197 +957,13 @@ class MetabaseApp(App):
             ),
             transformed_data_prefix=transformed_data_prefix,
             connection_qualified_name=connection_qn,
-            view_lineage_output_prefix=view_lineage_output_prefix,
+            connection_name=connection_name,
             publish_state_prefix=publish_state_prefix,
             current_state_prefix=current_state_prefix,
+            lineage_input_prefix=lineage_input_prefix,
+            lineage_output_prefix=f"{run_prefix}/lineage-output",
             lineage_publish_state_prefix=lineage_publish_state_prefix,
             lineage_current_state_prefix=lineage_current_state_prefix,
-            lineage_stage_prefix=lineage_stage_prefix,
             total_records=total_transformed,
             residual_failures=residual_failures,
-        )
-
-    # ------------------------------------------------------------------
-    # LINEAGE @task — file I/O for extract_lineage
-    # ------------------------------------------------------------------
-    # Lives in a @task (not the entrypoint) because Temporal's workflow
-    # sandbox blocks built-in open() inside workflow code. Activities
-    # are free to do file I/O.
-
-    @task(timeout_seconds=1800)
-    async def build_lineage_records(
-        self, input: BuildLineageInput
-    ) -> BuildLineageOutput:
-        """Read QI parsed-SQL output and stage Process + ColumnProcess NDJSON.
-
-        QI NDJSON shape: ``{sql, gudusoft: {dbobjs, relationships}, extra: {…}}``
-        (current Gudusoft 3.x output) — see app/lineage/qi_reader.py for the
-        format coercion and app/lineage/ars_builder.py for the ARS 2.0
-        ``arsIdentity``-bearing record construction.
-        """
-        # iter_qi_records() is a sync generator that does blocking
-        # Path.read_text() per QI output file, and the per-record
-        # parse/build calls below are pure CPU work — both scale with the
-        # tenant's QI output size. A sync generator can't be handed to
-        # self.run_in_thread mid-iteration, so the whole loop is
-        # materialized in _build_process_records and offloaded in one call.
-        processes, column_processes = await self.run_in_thread(
-            _build_process_records,
-            (input.qi_records.local_path if input.qi_records else "") or "",
-            input.connection_qualified_name,
-            input.connection_name,
-        )
-
-        # ARS 2.0 producer-split convention: records carrying arsIdentity
-        # MUST land under a ``resolvable/`` subdirectory of the transformed
-        # data prefix. publish-app's Step 0 ARS resolver globs
-        # ``{transformed_data_prefix}/resolvable/**/*.json`` — files outside
-        # that subdir are treated as plain entities and the arsIdentity
-        # block is ignored. See atlan-publish-app
-        # ``app/lib/partitioning/resolve/orchestrator.py:104`` (resolvable_glob)
-        # and ``app/lib/partitioning/duckdb_partitioner.py:535`` (Step 0
-        # call site). Skipping this subdir is what was causing every
-        # Process publish to land ATLAS-400-00-021 — the resolver never
-        # saw our records, the arsIdentity refs never got UNNESTed, and
-        # publish-app posted malformed ObjectIds to Atlas.
-        stage_dir = os.path.join(task_scratch_dir("build-lineage"), "lineage-stage")
-        resolvable_dir = os.path.join(stage_dir, "resolvable")
-        os.makedirs(os.path.join(resolvable_dir, "PROCESS"), exist_ok=True)
-        os.makedirs(os.path.join(resolvable_dir, "COLUMNPROCESS"), exist_ok=True)
-        await self.run_in_thread(
-            write_jsonl,
-            os.path.join(resolvable_dir, "PROCESS", "result-0.json"),
-            processes,
-        )
-        await self.run_in_thread(
-            write_jsonl,
-            os.path.join(resolvable_dir, "COLUMNPROCESS", "result-0.json"),
-            column_processes,
-        )
-
-        return BuildLineageOutput(
-            stage=FileReference.from_local(stage_dir, tier=StorageTier.RETAINED),
-            process_count=len(processes),
-            column_process_count=len(column_processes),
-        )
-
-    # ------------------------------------------------------------------
-    # extract_lineage — second @entrypoint
-    # ------------------------------------------------------------------
-    # Intentional two-entrypoint app with ONE marketplace card (BLDX-1342
-    # route/card split, toolkit ≥0.18.x). The contract stays in
-    # single-entrypoint mode: atlan.yaml carries one implicit card entry with
-    # package_id "@atlan/metabase" (auto-derived), and extract_lineage has no
-    # card or route declaration — it is invoked by workflowType
-    # "metabase:extract-lineage" from the extraNodes DAG, not by the user.
-    @entrypoint
-    async def extract_lineage(
-        self, input: MetabaseLineageInput
-    ) -> MetabaseLineageOutput:
-        """Build Process + ColumnProcess from QueryIntelligence parsed-SQL output.
-
-        The platform's QueryIntelligenceNode runs against our transformed
-        MetabaseQuestion JSON (consuming ``attributes.metabaseQuery`` +
-        ``attributes.metabaseSourceDatabaseName``) and writes its parsed-SQL
-        output to ``input.view_lineage_input_prefix``. This entrypoint reads
-        that output, constructs Process + ColumnProcess records with
-        cross-connector qualified names (the platform's lineage-publish layer
-        resolves them to actual upstream Atlan assets), and writes the
-        result NDJSON to ``lineage_stage_prefix`` for LineagePublishNode to
-        consume.
-
-        For initial v3 cutover this is a thin reader that:
-          1. Reads parsed-SQL NDJSON from ``view_lineage_input_prefix``
-          2. For each parsed query, emits one Process (Question →
-             upstream tables) and one ColumnProcess (Question →
-             upstream columns) record
-          3. Uploads the result tree to ``lineage_stage_prefix``
-
-        Cross-connector resolution policy (matches v2 marketplace-scripts):
-        upstream table refs use ``connector_name + db_name + schema + table``
-        QNs; the platform resolves to concrete Atlan asset QNs during
-        lineage-publish.
-        """
-        connection_qn = (
-            input.connection_qualified_name
-            or input.connection.attributes.qualified_name
-        )
-        connection_name = input.connection.attributes.name or "metabase"
-        logger.info(
-            "MetabaseApp.extract_lineage: connection_qn=%s, view_lineage_input_prefix=%s",
-            connection_qn,
-            input.view_lineage_input_prefix,
-        )
-
-        # Download QI parsed-SQL output from the object store. The Pkl
-        # contract threads ``view_lineage_input_prefix`` as a storage key
-        # (``$.extract.outputs.view_lineage_output_prefix``); iter_qi_records
-        # needs a local path. download() handles a missing prefix gracefully
-        # (returns an empty local dir, file_count=0).
-        # Hand the download's reference straight to the task instead of
-        # unwrapping it to a local path here. download() is itself an
-        # activity, so `dl.ref.local_path` names a directory on that
-        # activity's pod; build_lineage_records may run on another, where
-        # the path resolves to nothing and lineage silently comes out empty.
-        qi_records = None
-        if input.view_lineage_input_prefix:
-            dl = await self.download(
-                DownloadInput(storage_path=input.view_lineage_input_prefix)
-            )
-            qi_records = dl.ref
-
-        # File I/O (read QI NDJSON, write Process/ColumnProcess staging) is
-        # delegated to build_lineage_records — the workflow sandbox forbids
-        # built-in open() in entrypoint code.
-        build = await self.build_lineage_records(
-            BuildLineageInput(
-                qi_records=qi_records,
-                connection_qualified_name=connection_qn,
-                connection_name=connection_name,
-            )
-        )
-
-        # Upload lineage-stage/ to object store at the canonical prefix.
-        # Passing `ref=` lets the SDK stream from the deployment store when
-        # the staging directory is not on this pod — the task that wrote it
-        # is a separate activity.
-        lineage_stage_prefix = ""
-        if build.stage is not None and (
-            build.process_count or build.column_process_count
-        ):
-            upload = await self.upload(
-                UploadInput(
-                    ref=build.stage,
-                    local_path=build.stage.local_path or "",
-                    tier=StorageTier.RETAINED,
-                    # Records were built, so an empty upload means they never
-                    # reached the store — a hole in lineage, not a quiet day.
-                    raise_on_empty=True,
-                )
-            )
-            lineage_stage_prefix = upload.ref.storage_path or ""
-
-        lineage_publish_state_prefix = (
-            f"persistent-artifacts/apps/atlan-publish-app/state/"
-            f"{connection_qn}/lineage/publish-state"
-        )
-        lineage_current_state_prefix = (
-            f"argo-artifacts/{connection_qn}/lineage/current-state"
-        )
-
-        logger.info(
-            "MetabaseApp.extract_lineage complete: processes=%d, column_processes=%d, "
-            "lineage_stage_prefix=%s",
-            build.process_count,
-            build.column_process_count,
-            lineage_stage_prefix,
-        )
-
-        return MetabaseLineageOutput(
-            lineage_stage_prefix=lineage_stage_prefix,
-            connection_qualified_name=connection_qn,
-            lineage_publish_state_prefix=lineage_publish_state_prefix,
-            lineage_current_state_prefix=lineage_current_state_prefix,
-            process_count=build.process_count,
-            column_process_count=build.column_process_count,
         )

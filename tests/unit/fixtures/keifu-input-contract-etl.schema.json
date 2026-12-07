@@ -1,0 +1,357 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://atlan.com/schemas/qi/input-contract-etl/1.0.0",
+  "title": "Keifu Input Record",
+  "description": "One Keifu input record: a single data movement from one source to one target, sent as one line of newline-delimited JSON. See docs/keifu/input-contract-etl.md.",
+  "type": "object",
+  "required": ["id", "source", "target"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "description": "Optional schema version for this record format. Semver; validated when present, informational only.",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(-[a-zA-Z0-9.]+)?$",
+      "examples": ["1.0.0", "1.2.0-beta.1"]
+    },
+    "id": {
+      "type": "string",
+      "description": "Your identifier for the record, used for tracing. A UUID v4 is recommended. Never used to merge records."
+    },
+    "eventTime": {
+      "type": "string",
+      "description": "Optional. When the movement happened, as ISO 8601 UTC with a 'T' (e.g. 2026-04-16T14:30:00Z). Keifu compares the first 19 characters as text, so use UTC and a 'T' separator. Orders records across runs; a record without it counts as the oldest.",
+      "format": "date-time"
+    },
+    "process": {
+      "type": "object",
+      "description": "Optional. Settings for the emitted Process entity.",
+      "additionalProperties": false,
+      "properties": {
+        "typeName": {
+          "type": "string",
+          "description": "Optional. Atlan type of the emitted Process, e.g. DbtProcess or AirflowProcess. Default Process.",
+          "default": "Process"
+        },
+        "columnProcessTypeName": {
+          "type": "string",
+          "description": "Optional. Atlan type of the emitted ColumnProcess entities, e.g. DbtColumnProcess. Default ColumnProcess.",
+          "default": "ColumnProcess"
+        },
+        "isPassThrough": {
+          "type": "boolean",
+          "description": "Optional. The data moves without any transformation; sets isPassThrough on the Process. With no SQL and no fieldMappings, Keifu also links every column the source and target share as a pass-through ColumnProcess.",
+          "default": false
+        },
+        "passThroughAttributes": {
+          "type": "object",
+          "description": "Optional. Extra Atlan attributes stamped on the Process and its ColumnProcess entities, for metadata the SQL cannot express. Attributes Keifu sets itself (qualifiedName, inputs, outputs, connectionQualifiedName, ...) are never overwritten. Across merged records, nested objects merge key by key and the newest record wins a conflict.",
+          "additionalProperties": true,
+          "default": {}
+        },
+        "processId": {
+          "type": "string",
+          "description": "Optional. Your transformation's ID (a job, task or procedure). Records writing one target under different IDs stay separate. Pair it with the perEdge or template: qualifiedName strategy; under perTarget the groups share one qualifiedName and only one is kept."
+        }
+      }
+    },
+    "etl": {
+      "type": "object",
+      "description": "Optional. The ETL job behind this movement, used to link the Process back to the job asset in Atlan.",
+      "additionalProperties": false,
+      "properties": {
+        "jobRef": {
+          "type": "string",
+          "description": "Optional. The job asset's qualifiedName, or a suffix of it. When it matches a catalog asset, the Process links to it through processMetadata; when it matches nothing, lineage is still emitted without the link."
+        },
+        "assetTypes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Optional. Restricts the job lookup to these Atlan types, e.g. InformaticaSession."
+        },
+        "nameField": {
+          "type": "string",
+          "description": "Optional. Only qualifiedName is supported; omit it."
+        },
+        "assetMatchRules": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["matchCaseInsensitive", "matchSansQuotes"] },
+          "description": "Optional. matchSansQuotes retries the job lookup with quote characters removed. matchCaseInsensitive is accepted and has no further effect here."
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "description": "What was read. At least one of sql, tableName or sourceName is required.",
+      "additionalProperties": false,
+      "anyOf": [
+        { "required": ["sql"] },
+        { "required": ["tableName"] },
+        { "required": ["sourceName"] }
+      ],
+      "properties": {
+        "sourceName": {
+          "type": "string",
+          "description": "Optional. The qualifiedName suffix of a connector-published asset, e.g. a dbt model 'account/1/project/2/env/3/model.shop.orders'. When set, it is the only way the source is matched: a miss drops the edge, with no fallback to tableName and no placeholder. Not a display label."
+        },
+        "tableName": {
+          "type": "string",
+          "description": "Optional. The table read directly, without SQL."
+        },
+        "sql": {
+          "type": "string",
+          "description": "Optional. The statement your tool ran (SELECT, INSERT ... SELECT, MERGE, CREATE TABLE ... AS). Keifu reads source tables, column lineage and, when target.tableName is absent, the target from it, but only when vendor is set. Always stored on the Process as sql."
+        },
+        "statementType": {
+          "type": "string",
+          "description": "Optional. The raw statement type, e.g. CREATE, REPLACE, ALTER, TRUNCATE, INSERT, MERGE. A redefining type (CREATE, REPLACE, ALTER, CREATE_TABLE, CREATE_TABLE_AS_SELECT, TRUNCATE) retires every earlier edge into the target by eventTime; TRUNCATE draws no edge itself. Omit it when your tool cannot classify the statement."
+        },
+        "databaseName": {
+          "type": "string",
+          "description": "Optional. Database (catalog) of tableName, and the default database for tables the SQL leaves unqualified."
+        },
+        "schemaName": {
+          "type": "string",
+          "description": "Optional. Schema of tableName, and the default schema for tables the SQL leaves unqualified."
+        },
+        "vendor": {
+          "type": "string",
+          "description": "Optional. The SQL dialect of sql, e.g. snowflake, bigquery, redshift, databricks, mssql, oracle, postgres. Required for Keifu to read the SQL; without it the SQL is stored but not parsed. An unknown value is parsed as ANSI SQL."
+        },
+        "databaseVendor": {
+          "type": "string",
+          "description": "Optional but strongly recommended. The source system's Atlan connector name, e.g. snowflake or postgres. Restricts matching to that connector's connections and sets the connector of any placeholder."
+        },
+        "databaseConnectionString": {
+          "type": "string",
+          "description": "Optional. Accepted and stored, but not used for matching. Use matchConnection to pick a connection."
+        },
+        "matchConnection": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["attribute", "value"],
+            "additionalProperties": false,
+            "properties": {
+              "attribute": { "type": "string", "minLength": 1 },
+              "value":     { "anyOf": [
+                { "type": "string", "minLength": 1 },
+                { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+              ] }
+            }
+          },
+          "description": "Optional. Rules a connection must satisfy (all of them) for the table to match there. A value may be a list, any entry of which matches. qualifiedName and connectorName work on every connection; any other Connection attribute must also be listed in the run's match-connection-attribute-keys. Among several matching connections that hold the table, the first by qualifiedName wins. Applies to tableName and SQL lookups only, not to sourceName."
+        },
+        "matchConnectionFallback": {
+          "enum": ["none", "unscoped"],
+          "default": "none",
+          "description": "Optional. none (default): a table not found in the chosen connections is a miss, and a rule no connection satisfies drops the record. unscoped: retry across every connection in scope."
+        },
+        "assetTypes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["Table", "View", "MaterialisedView"],
+          "description": "Optional. Atlan asset types to match. A table lookup defaults to Table, View and MaterialisedView; a sourceName lookup has no default and matches any type. Use Atlan type names exactly."
+        },
+        "assetMatchRules": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["matchCaseInsensitive", "matchSansQuotes", "matchFullQualifiedName", "matchPartialIdentity"] },
+          "description": "Optional. matchCaseInsensitive: always on. matchSansQuotes: ignore quote characters around identifiers. matchFullQualifiedName: sourceName is the asset's complete qualifiedName, matched exactly; without sourceName the asset is exactly {run connection}/{databaseName}/{schemaName}/{tableName}, absent parts left out. matchPartialIdentity: match only the levels you send, each at its own position (e.g. databaseName + tableName matches .../<database>/<any schema>/<table>); more than one match is treated as a miss."
+        },
+        "partialAttributes": {
+          "type": "object",
+          "description": "Optional. Extra attributes for this endpoint's placeholder, e.g. a parent link {typeName, uniqueAttributes: {qualifiedName}}. Never overrides qualifiedName or isPartial. Every asset referenced here must be in the catalog, or the edge is dropped."
+        },
+        "partialAssetType": {
+          "type": "string",
+          "description": "Optional. Type of the placeholder created when this table is not in the catalog (default Table), e.g. File. Setting it turns placeholders on for this endpoint even when the run's create-partial-assets is off."
+        },
+        "partialColumnAssetType": {
+          "type": "string",
+          "description": "Optional. Type of placeholder columns under this endpoint (default Column), e.g. FileAsset."
+        },
+        "partialColumnParentQnKey": {
+          "type": "string",
+          "description": "Optional. Name of the attribute on a placeholder column that holds its parent's qualifiedName. Defaults from the parent type (Table -> tableQualifiedName). Set it only when a custom parent type names that attribute differently."
+        },
+        "partialQnStrategy": {
+          "type": "string",
+          "pattern": "^(hierarchical|flat|template:(?=.*\\{name(\\|[^{}/]*)?\\})([^{}]|\\{(databaseName|schemaName|name|vendor)(\\|[^{}/]*)?\\})+)$",
+          "default": "hierarchical",
+          "description": "Optional. How a placeholder's qualifiedName is built under the run's connection. hierarchical (default): {connection}/{database}/{schema}/{table}, a missing level written as 'default'. flat: {connection}/{table}. template:<path>: built from {databaseName}, {schemaName}, {name} (required) and {vendor} (databaseVendor); {x|fallback} fills an empty value, {x|} drops the segment, a bare {x} with no value drops the record. Example: template:{vendor}/{databaseName|}/{schemaName|}/{name}."
+        },
+        "partialAssetUserDefinedType": {
+          "type": "string",
+          "description": "Optional. Type label shown in Atlan for the placeholder (its assetUserDefinedType), e.g. Dataset. The typeName is unchanged, so columns stay linked and a later crawl still updates the placeholder in place. Blank is treated as unset."
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "description": "What was written. When tableName is absent, the target is taken from the write side of source.sql (INSERT, MERGE, UPDATE, CREATE TABLE ... AS).",
+      "additionalProperties": false,
+      "properties": {
+        "targetName": {
+          "type": "string",
+          "description": "Optional. The qualifiedName suffix of a connector-published target, e.g. a dbt model, dashboard or report. Same rules as source.sourceName: the only way the target is matched, with no fallback and no placeholder."
+        },
+        "databaseName": {
+          "type": "string",
+          "description": "Optional but strongly recommended. Database (catalog) of the target."
+        },
+        "schemaName": {
+          "type": "string",
+          "description": "Optional but strongly recommended. Schema of the target."
+        },
+        "tableName": {
+          "type": "string",
+          "description": "Optional. The table written. If omitted, Keifu takes it from the write side of source.sql."
+        },
+        "databaseVendor": {
+          "type": "string",
+          "description": "Optional but strongly recommended. Same as source.databaseVendor."
+        },
+        "databaseConnectionString": {
+          "type": "string",
+          "description": "Optional. Accepted and stored, but not used for matching. Use matchConnection to pick a connection."
+        },
+        "matchConnection": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["attribute", "value"],
+            "additionalProperties": false,
+            "properties": {
+              "attribute": { "type": "string", "minLength": 1 },
+              "value":     { "anyOf": [
+                { "type": "string", "minLength": 1 },
+                { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
+              ] }
+            }
+          },
+          "description": "Optional. Same as source.matchConnection. Applies to tableName and SQL lookups only, not to targetName."
+        },
+        "matchConnectionFallback": {
+          "enum": ["none", "unscoped"],
+          "default": "none",
+          "description": "Optional. Same as source.matchConnectionFallback."
+        },
+        "assetTypes": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["Table", "View", "MaterialisedView"],
+          "description": "Optional. Same as source.assetTypes. With targetName, can name non-SQL assets such as PowerBIReport or TableauWorkbook."
+        },
+        "assetMatchRules": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["matchCaseInsensitive", "matchSansQuotes", "matchFullQualifiedName", "matchPartialIdentity"] },
+          "description": "Optional. Same as source.assetMatchRules, applied to targetName, databaseName, schemaName and tableName."
+        },
+        "partialAttributes": {
+          "type": "object",
+          "description": "Optional. Same as source.partialAttributes."
+        },
+        "foldColumnsToAsset": {
+          "type": "boolean",
+          "default": false,
+          "description": "Optional. For a target with no columns, such as a BI question or chart: map the source columns of every SQL projection onto the target asset itself, as fieldMappings with targetFieldName \"\" would."
+        },
+        "partialAssetType": {
+          "type": "string",
+          "description": "Optional. Same as source.partialAssetType, for the target side."
+        },
+        "partialColumnAssetType": {
+          "type": "string",
+          "description": "Optional. Same as source.partialColumnAssetType, for the target side."
+        },
+        "partialColumnParentQnKey": {
+          "type": "string",
+          "description": "Optional. Same as source.partialColumnParentQnKey, for the target side."
+        },
+        "partialQnStrategy": {
+          "type": "string",
+          "pattern": "^(hierarchical|flat|template:(?=.*\\{name(\\|[^{}/]*)?\\})([^{}]|\\{(databaseName|schemaName|name|vendor)(\\|[^{}/]*)?\\})+)$",
+          "default": "hierarchical",
+          "description": "Optional. Same as source.partialQnStrategy, for the target side."
+        },
+        "partialAssetUserDefinedType": {
+          "type": "string",
+          "description": "Optional. Same as source.partialAssetUserDefinedType, for the target side."
+        }
+      }
+    },
+    "fieldMappings": {
+      "type": "array",
+      "description": "Optional. Column-level mappings, one entry per target column. If a record has any, Keifu emits column lineage only for the target columns listed, and a listed column's mapping replaces what the SQL says about it. A string ref first matches an output alias of a plain SELECT in source.sql, else names a column of the source table (case-insensitive).",
+      "items": {
+        "type": "object",
+        "required": ["targetFieldName", "sourceFieldRefs"],
+        "additionalProperties": false,
+        "properties": {
+          "targetFieldName": {
+            "type": "string",
+            "description": "Target column name. Empty maps the source columns onto the target asset itself, for assets with no columns such as a dashboard."
+          },
+          "sourceFieldRefs": {
+            "type": "array",
+            "description": "Source columns: column names (strings) or positions in source.sql's SELECT list ({\"index\": n}). A position resolves to every source column behind that SELECT item; positions against SELECT *, a constant, or past the end are dropped.",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "description": "Source field name."
+                },
+                {
+                  "type": "object",
+                  "required": ["index"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "index": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Zero-based position in source.sql's SELECT list. Every source column behind that item becomes an input of the ColumnProcess."
+                    }
+                  },
+                  "description": "Index-based source field reference."
+                }
+              ]
+            }
+          },
+          "expr": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Optional. Transformation steps, in order of application. Not executed; stored on the ColumnProcess as sql, joined with '; '."
+          },
+          "isPassThrough": {
+            "type": "boolean",
+            "description": "Optional. The column is copied unchanged; sets isPassThrough on the ColumnProcess. Requires exactly one sourceFieldRefs entry and no expr.",
+            "default": false
+          }
+        },
+        "allOf": [
+          {
+            "$comment": "isPassThrough: true requires exactly one sourceFieldRef and no expr.",
+            "if": {
+              "properties": { "isPassThrough": { "const": true } },
+              "required": ["isPassThrough"]
+            },
+            "then": {
+              "properties": {
+                "sourceFieldRefs": { "minItems": 1, "maxItems": 1 }
+              },
+              "not": { "required": ["expr"] }
+            }
+          },
+          {
+            "$comment": "Empty sourceFieldRefs requires expr to be set — the target must be derived from a literal or constant.",
+            "if": {
+              "properties": { "sourceFieldRefs": { "maxItems": 0 } }
+            },
+            "then": {
+              "required": ["expr"]
+            }
+          }
+        ]
+      }
+    }
+  }
+}
