@@ -58,7 +58,7 @@ def test_native_question_maps_to_one_record_targeting_the_question():
             "assetMatchRules": ["matchFullQualifiedName"],
         },
         "fieldMappings": [
-            {"targetFieldName": "", "sourceFieldRefs": [{"columns": "all"}]}
+            {"targetFieldName": "", "sourceFieldRefs": [{"select": "all"}]}
         ],
     }
     jsonschema.validate(record, SCHEMA)

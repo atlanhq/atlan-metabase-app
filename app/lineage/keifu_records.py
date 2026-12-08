@@ -37,7 +37,10 @@ class EtlTarget(_Block):
 
 
 # A question has no columns: the source columns of its whole SELECT map onto it.
-_ALL_COLUMNS_ONTO_TARGET = {"targetFieldName": "", "sourceFieldRefs": [{"columns": "all"}]}
+_ALL_COLUMNS_ONTO_TARGET = {
+    "targetFieldName": "",
+    "sourceFieldRefs": [{"select": "all"}],
+}
 
 
 class EtlRecord(_Block):

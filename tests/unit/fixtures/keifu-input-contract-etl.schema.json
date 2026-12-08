@@ -288,7 +288,7 @@
           },
           "sourceFieldRefs": {
             "type": "array",
-            "description": "Source columns: column names (strings), positions in source.sql's SELECT list ({\"index\": n}), or the whole list ({\"columns\": \"all\"}). A position resolves to every source column behind that SELECT item; positions against SELECT *, a constant, or past the end are dropped.",
+            "description": "Source columns: column names (strings), positions in source.sql's SELECT list ({\"index\": n}), or the whole list ({\"select\": \"all\"}). A position resolves to every source column behind that SELECT item; positions against SELECT *, a constant, or past the end are dropped.",
             "items": {
               "anyOf": [
                 {
@@ -310,10 +310,10 @@
                 },
                 {
                   "type": "object",
-                  "required": ["columns"],
+                  "required": ["select"],
                   "additionalProperties": false,
                   "properties": {
-                    "columns": { "const": "all" }
+                    "select": { "const": "all" }
                   },
                   "description": "Every column of source.sql's SELECT list."
                 }
