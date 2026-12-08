@@ -38,8 +38,14 @@ def _question(**overrides: Any) -> QuestionRecord:
     return QuestionRecord.from_dict(raw)
 
 
+def _record(**overrides: Any) -> dict[str, Any]:
+    record = build_etl_record(_question(**overrides), CONN)
+    assert record is not None
+    return record
+
+
 def test_native_question_maps_to_one_record_targeting_the_question():
-    record = build_etl_record(_question(), CONN)
+    record = _record()
 
     assert record == {
         "schemaVersion": "1.0.0",
@@ -65,20 +71,12 @@ def test_native_question_maps_to_one_record_targeting_the_question():
 
 
 def test_record_id_is_stable_per_question():
-    assert (
-        build_etl_record(_question(), CONN)["id"]
-        == build_etl_record(_question(metabase_query="SELECT 1 FROM t"), CONN)["id"]
-    )
-    assert (
-        build_etl_record(_question(), CONN)["id"]
-        != build_etl_record(_question(id=43), CONN)["id"]
-    )
+    assert _record()["id"] == _record(metabase_query="SELECT 1 FROM t")["id"]
+    assert _record()["id"] != _record(id=43)["id"]
 
 
 def test_missing_default_database_and_schema_are_left_out():
-    record = build_etl_record(
-        _question(metabase_database_name="", metabase_schema_name=None), CONN
-    )
+    record = _record(metabase_database_name="", metabase_schema_name=None)
 
     assert "databaseName" not in record["source"]
     assert "schemaName" not in record["source"]
@@ -109,7 +107,7 @@ def test_questions_without_catalogued_sql_get_no_record(overrides):
 )
 def test_metabase_engines_map_to_atlan_connector_names(engine, connector):
     mapped = METABASE_ATLAN_SOURCE_ENGINE_MAP[engine]
-    record = build_etl_record(_question(metabase_source_engine=mapped), CONN)
+    record = _record(metabase_source_engine=mapped)
 
     assert mapped == connector
     assert record["source"]["vendor"] == connector
