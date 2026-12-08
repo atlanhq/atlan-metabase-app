@@ -34,8 +34,10 @@ class EtlTarget(_Block):
     targetName: str
     assetTypes: list[str] = ["MetabaseQuestion"]
     assetMatchRules: list[str] = ["matchFullQualifiedName"]
-    # A question has no columns: every projection's source columns map onto it.
-    foldColumnsToAsset: bool = True
+
+
+# A question has no columns: the source columns of its whole SELECT map onto it.
+_ALL_COLUMNS_ONTO_TARGET = {"targetFieldName": "", "sourceFieldRefs": [{"columns": "all"}]}
 
 
 class EtlRecord(_Block):
@@ -43,6 +45,7 @@ class EtlRecord(_Block):
     id: str
     source: EtlSource
     target: EtlTarget
+    fieldMappings: list[dict[str, Any]] = [_ALL_COLUMNS_ONTO_TARGET]
 
 
 def build_etl_record(

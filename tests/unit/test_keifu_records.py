@@ -1,7 +1,7 @@
 """Keifu record mapping for questions (``app/lineage/keifu_records.py``).
 
 The schema fixture is QI's ``docs/keifu/input-contract-etl.schema.json`` at
-atlan-query-intelligence-app 4153fbc0 (branch keifu-fold-columns-to-asset).
+atlan-query-intelligence-app 06c96b9d (PR #894).
 """
 
 from __future__ import annotations
@@ -56,8 +56,10 @@ def test_native_question_maps_to_one_record_targeting_the_question():
             "targetName": f"{CONN}/questions/42",
             "assetTypes": ["MetabaseQuestion"],
             "assetMatchRules": ["matchFullQualifiedName"],
-            "foldColumnsToAsset": True,
         },
+        "fieldMappings": [
+            {"targetFieldName": "", "sourceFieldRefs": [{"columns": "all"}]}
+        ],
     }
     jsonschema.validate(record, SCHEMA)
 
