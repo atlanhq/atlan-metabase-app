@@ -23,11 +23,7 @@ from typing import Any
 import orjson
 from application_sdk.app import App, entrypoint, task
 from application_sdk.contracts.base import OutputStatus
-from application_sdk.contracts.storage import (
-    DeclaredFile,
-    UploadInput,
-    UploadRefsInput,
-)
+from application_sdk.contracts.storage import DeclaredFile, UploadInput, UploadRefsInput
 from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.credentials import route_credentials
 from application_sdk.observability.logger_adaptor import get_logger
