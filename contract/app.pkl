@@ -18,9 +18,11 @@ emitAppYaml = true
 // extract-lineage → lineage-publish via workflowType
 // "metabase:extract-lineage"), never by the user.
 //
-// Toolkit ≥0.18.x (application-sdk#2351) retires the old
-// `emitEntrypoints = false` workaround (now deprecated; removal slated for
-// the next minor). With no `entrypoints` listing declared, the app stays in
+// Toolkit ≥0.18.x (application-sdk#2351) retired the old
+// `emitEntrypoints = false` workaround, and toolkit 1.0.0 removed the
+// property: the toolkit always generates the entrypoints block, and the
+// marketplace tile is controlled by `packageId` / `marketplaceCard`.
+// With no `entrypoints` listing declared, the app stays in
 // single-entrypoint contract mode: the toolkit auto-derives one implicit
 // entrypoint carrying `package_id: "@atlan/metabase"` (from the
 // `marketplaceCard = true` default) and `marketplace_card: true`, which pins
