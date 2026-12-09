@@ -1,5 +1,32 @@
 # Changelog
 
+## v2.4.11 (December 09, 2026)
+
+Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.4.10...v2.4.11
+
+### Chores
+
+- update atlan framework dependencies (#920) (by @atlan-app-fleet[bot] in [9fea668](https://github.com/atlanhq/atlan-metabase-app/commit/9fea668))
+- lock file maintenance (#923) (by @atlan-app-fleet[bot] in [cb002d5](https://github.com/atlanhq/atlan-metabase-app/commit/cb002d5))
+- lock file maintenance (#924) (by @atlan-app-fleet[bot] in [d081214](https://github.com/atlanhq/atlan-metabase-app/commit/d081214))
+- lock file maintenance (#925) (by @atlan-app-fleet[bot] in [0b263e8](https://github.com/atlanhq/atlan-metabase-app/commit/0b263e8))
+- lock file maintenance (#926) (by @atlan-app-fleet[bot] in [2d5cc30](https://github.com/atlanhq/atlan-metabase-app/commit/2d5cc30))
+- lock file maintenance (#927) (by @atlan-app-fleet[bot] in [5d33715](https://github.com/atlanhq/atlan-metabase-app/commit/5d33715))
+- update atlan framework dependencies (#928) (by @atlan-app-fleet[bot] in [d5b83f0](https://github.com/atlanhq/atlan-metabase-app/commit/d5b83f0))
+- lock file maintenance (#929) (by @atlan-app-fleet[bot] in [6bcba2c](https://github.com/atlanhq/atlan-metabase-app/commit/6bcba2c))
+- lock file maintenance (#930) (by @atlan-app-fleet[bot] in [7e65d78](https://github.com/atlanhq/atlan-metabase-app/commit/7e65d78))
+- lock file maintenance (#931) (by @atlan-app-fleet[bot] in [b04d2dd](https://github.com/atlanhq/atlan-metabase-app/commit/b04d2dd))
+- lock file maintenance (#932) (by @atlan-app-fleet[bot] in [3f1b33b](https://github.com/atlanhq/atlan-metabase-app/commit/3f1b33b))
+- update atlan framework dependencies (#933) (by @atlan-app-fleet[bot] in [d57f112](https://github.com/atlanhq/atlan-metabase-app/commit/d57f112))
+- lock file maintenance (#934) (by @atlan-app-fleet[bot] in [db6721a](https://github.com/atlanhq/atlan-metabase-app/commit/db6721a))
+- lock file maintenance (#936) (by @atlan-app-fleet[bot] in [5a53dfd](https://github.com/atlanhq/atlan-metabase-app/commit/5a53dfd))
+- lock file maintenance (#937) (by @atlan-app-fleet[bot] in [66d0e4b](https://github.com/atlanhq/atlan-metabase-app/commit/66d0e4b))
+- lock file maintenance (#939) (by @atlan-app-fleet[bot] in [3b62a22](https://github.com/atlanhq/atlan-metabase-app/commit/3b62a22))
+- update dependency app-contract-toolkit to v0.41.0 (#940) (by @atlan-app-fleet[bot] in [5572622](https://github.com/atlanhq/atlan-metabase-app/commit/5572622))
+- lock file maintenance (#941) (by @atlan-app-fleet[bot] in [95720fe](https://github.com/atlanhq/atlan-metabase-app/commit/95720fe))
+- lock file maintenance (#942) (by @atlan-app-fleet[bot] in [7e7b0f8](https://github.com/atlanhq/atlan-metabase-app/commit/7e7b0f8))
+
+
 ## v2.4.10 (December 02, 2026)
 
 Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.4.9...v2.4.10
