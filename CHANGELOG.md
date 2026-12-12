@@ -1,5 +1,24 @@
 # Changelog
 
+## v2.4.12 (December 12, 2026)
+
+Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.4.11...v2.4.12
+
+### Documentation
+
+- note emitEntrypoints was removed in toolkit 1.0.0 [FND-5570] (#943) (by @vaibhavatlan in [5a65090](https://github.com/atlanhq/atlan-metabase-app/commit/5a65090))
+
+### Chores
+
+- update atlan framework dependencies (#944) (by @atlan-app-fleet[bot] in [49df3dc](https://github.com/atlanhq/atlan-metabase-app/commit/49df3dc))
+- update dependency app-contract-toolkit to v1 (#946) (by @atlan-app-fleet[bot] in [ea4f30f](https://github.com/atlanhq/atlan-metabase-app/commit/ea4f30f))
+- lock file maintenance (#947) (by @atlan-app-fleet[bot] in [b3f998b](https://github.com/atlanhq/atlan-metabase-app/commit/b3f998b))
+- lock file maintenance (#948) (by @atlan-app-fleet[bot] in [f99011b](https://github.com/atlanhq/atlan-metabase-app/commit/f99011b))
+- lock file maintenance (#949) (by @atlan-app-fleet[bot] in [e766e74](https://github.com/atlanhq/atlan-metabase-app/commit/e766e74))
+- lock file maintenance (#950) (by @atlan-app-fleet[bot] in [6f763de](https://github.com/atlanhq/atlan-metabase-app/commit/6f763de))
+- lock file maintenance (#951) (by @atlan-app-fleet[bot] in [965b104](https://github.com/atlanhq/atlan-metabase-app/commit/965b104))
+
+
 ## v2.4.11 (December 09, 2026)
 
 Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.4.10...v2.4.11
