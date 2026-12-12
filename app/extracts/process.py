@@ -34,6 +34,10 @@ METABASE_ATLAN_SOURCE_ENGINE_MAP: Dict[str, str] = {
     "h2": "h2",
     # mysql
     "mysql": "mysql",
+    # Engine ids whose Atlan connector name differs; others pass through as-is.
+    "sqlserver": "mssql",
+    "sparksql": "databricks",
+    "starburst": "trino",
 }
 
 
@@ -382,8 +386,8 @@ def process_assets(
         # Flatten the SQL + catalog/schema fields onto the question so the
         # transformer YAML can expose them as ``attributes.metabaseQuery`` /
         # ``attributes.metabaseSourceDatabaseName`` /
-        # ``attributes.metabaseSourceSchemaName``. The QueryIntelligence node
-        # downstream reads those attribute keys to scope SQL parsing.
+        # ``attributes.metabaseSourceSchemaName``; the Keifu lineage records
+        # use them as the SQL and its default database/schema.
         question["metabase_query"] = (
             query_object.get("query", "") if query_object else ""
         )
@@ -394,10 +398,8 @@ def process_assets(
         question["metabase_schema_name"] = (
             query_object.get("default_schema_name") or "" if query_object else ""
         )
-        # Flat engine field so the asset mapper / Atlas attribute layer can
-        # expose ``metabaseSourceEngine`` for the QI node's ``vendorKey``
-        # routing (per-query SQL dialect rather than the broken
-        # ``vendorName = "metabase"`` fallback).
+        # Flat engine field: ``metabaseSourceEngine`` on the asset, and the
+        # dialect/connector of the question's Keifu record.
         question["metabase_source_engine"] = (
             atlan_compatible_engine if query_object else ""
         )

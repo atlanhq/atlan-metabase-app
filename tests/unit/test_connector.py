@@ -6,8 +6,7 @@ Covers:
   JSONL output is written + FileReference is returned correctly.
 - extract_metadata @entrypoint orchestration — mocks every @task and
   asserts the call sequence + returned MetabaseOutput path fields.
-- extract_lineage @entrypoint — feeds canonical QI NDJSON through the
-  pipeline and verifies Process/ColumnProcess records hit lineage-stage/.
+- build_lineage_input @task — Keifu records written to lineage-input/.
 
 Credential helpers and path helpers are tested in test_credentials.py and
 test_paths.py respectively.
@@ -36,23 +35,23 @@ from obstore.store import MemoryStore
 
 from app.connector import (
     MetabaseApp,
-    _build_process_records,
     _map_one_record,
     _ref,
+    _write_lineage_input,
     _write_transformed_records,
     read_jsonl,
     write_jsonl,
 )
 from app.contracts import (
     TRANSFORM_ASSET_TYPES,
-    BuildLineageInput,
     CollectResidualsInput,
     FetchDetailInput,
     FetchInput,
     FetchOutput,
     FilterInput,
+    LineageInputTaskInput,
+    LineageInputTaskOutput,
     MetabaseInput,
-    MetabaseLineageInput,
     MetabaseOutput,
     ProcessInput,
     ProcessOutput,
@@ -864,69 +863,9 @@ class TestWriteTransformedRecords:
 
 
 # ---------------------------------------------------------------------------
-# _build_process_records — QI record edge cases
-# ---------------------------------------------------------------------------
-
-
-class TestBuildProcessRecordsEdgeCases:
-    def test_missing_query_id_is_skipped(self, tmp_path):
-        """A QI record with no resolvable question qualifiedName/QUERY_ID
-        can't build a Process (no identity to key it on) — must be skipped,
-        not raise, even though it otherwise carries parseable source-table
-        data (so the guard is exercised, not masked by an empty
-        dbobjs/relationships list)."""
-        qi_dir = tmp_path / "qi"
-        qi_dir.mkdir()
-        # Neither `extra.attributes.qualifiedName` nor legacy `QUERY_ID`, but
-        # otherwise a fully-parseable record.
-        record = {
-            "sql": "SELECT customer_name FROM analytics.customers",
-            "PARSED_DATA": {
-                "dbobjs": [
-                    {
-                        "name": "customers",
-                        "db": "testdata",
-                        "schema": "analytics",
-                        "type": "table",
-                        "vendor_name": "postgres",
-                    }
-                ],
-                "relationships": [],
-            },
-        }
-        (qi_dir / "out.json").write_text(json.dumps(record) + "\n")
-
-        processes, column_processes = _build_process_records(
-            str(qi_dir), "default/metabase/test", "metabase-test"
-        )
-        assert processes == []
-        assert column_processes == []
-
-    def test_empty_source_tables_yields_no_process(self, tmp_path):
-        """build_process() returns None when source_tables is empty (no
-        upstream tables were parsed) — _build_process_records must skip
-        that record rather than append None."""
-        qi_dir = tmp_path / "qi"
-        qi_dir.mkdir()
-        record = {
-            "QUERY_ID": "default/metabase/test/questions/40",
-            "SQL": "SELECT 1",
-            "QUESTION_NAME": "No Tables",
-            "PARSED_DATA": {"dbobjs": [], "relationships": []},
-        }
-        (qi_dir / "out.json").write_text(json.dumps(record) + "\n")
-
-        processes, column_processes = _build_process_records(
-            str(qi_dir), "default/metabase/test", "metabase-test"
-        )
-        assert processes == []
-        assert column_processes == []
-
-
-# ---------------------------------------------------------------------------
 # Heartbeat-timeout regression guard — run_in_thread offload
 # ---------------------------------------------------------------------------
-# Bare write_jsonl()/read_jsonl() calls (and the QI-record parsing loop)
+# Bare write_jsonl()/read_jsonl() calls (and the lineage record builder)
 # run synchronous, tenant-scale file I/O directly on the activity's event
 # loop. That starves the SDK's auto-heartbeat background task, which shares
 # the same loop — Temporal then kills the activity as dead even though it's
@@ -934,7 +873,7 @@ class TestBuildProcessRecordsEdgeCases:
 # SDK's self.run_in_thread (dedicated sdk-blocking-* pool, isolated from
 # Temporal's own worker pool), not bare asyncio.to_thread. These tests spy on
 # run_in_thread on a few representative call sites (one write_jsonl site, one
-# read_jsonl site, and the build_lineage_records QI loop) so a future revert
+# read_jsonl site, and the build_lineage_input record builder) so a future revert
 # of the offload fails loudly instead of silently.
 
 
@@ -1011,64 +950,40 @@ class TestRunInThreadOffload:
         ), "filter_data must write all four filtered files via self.run_in_thread"
 
     @pytest.mark.asyncio
-    async def test_build_lineage_records_offloads_qi_parsing(self, tmp_path):
-        """build_lineage_records: the QI-parsing loop must be materialized in
-        a sync helper (``_build_process_records``) and thread-offloaded — a
-        sync generator can't be handed to self.run_in_thread mid-iteration."""
-        qi_dir = tmp_path / "qi"
-        qi_dir.mkdir()
-        record = {
-            "QUERY_ID": "default/metabase/test/questions/40",
-            "SQL": "SELECT customer_name FROM analytics.customers",
-            "QUESTION_NAME": "Top Customers",
-            "PARSED_DATA": {
-                "dbobjs": [
-                    {
-                        "name": "customers",
-                        "db": "testdata",
-                        "schema": "analytics",
-                        "type": "table",
-                        "vendor_name": "postgres",
-                    }
-                ],
-                "relationships": [
-                    {
-                        "source": {
-                            "column": "customer_name",
-                            "table": "customers",
-                            "schema": "analytics",
-                            "db": "testdata",
-                            "vendor_name": "postgres",
-                        }
-                    }
-                ],
-            },
-        }
-        (qi_dir / "out.json").write_text(json.dumps(record) + "\n")
-
-        app = MetabaseApp()
-        input_obj = BuildLineageInput(
-            qi_records=FileReference(local_path=str(qi_dir)),
-            connection_qualified_name="default/metabase/test",
-            connection_name="metabase-test",
+    async def test_build_lineage_input_offloads_record_building(self, tmp_path):
+        """build_lineage_input reads and builds the records via self.run_in_thread."""
+        questions = tmp_path / "questions.json"
+        write_jsonl(
+            str(questions),
+            [
+                {
+                    "id": 7,
+                    "name": "Orders",
+                    "metabase_query": "SELECT id FROM orders",
+                    "metabase_source_engine": "postgres",
+                    "metabase_database_name": "db",
+                }
+            ],
         )
+        app = MetabaseApp()
         with patch(
             "app.connector.App.run_in_thread", side_effect=_inline_run_in_thread
         ) as mock_run_in_thread:
-            out = await app.build_lineage_records(input_obj)
+            out = await app.build_lineage_input(
+                LineageInputTaskInput(
+                    questions_processed_file=FileReference(local_path=str(questions)),
+                    connection_qualified_name="default/metabase/test",
+                )
+            )
 
-        assert out.process_count == 1
-        # The staged tree comes back as a reference, so the entrypoint's
-        # upload does not depend on sharing this activity's filesystem.
-        assert out.stage is not None
-        assert Path(out.stage.local_path or "").name == "lineage-stage"
-        assert Path(out.stage.local_path or "").is_dir()
+        assert out.record_count == 1
+        assert out.lineage_input is not None
+        lineage_dir = Path(out.lineage_input.local_path or "")
+        assert lineage_dir.name == "lineage-input"
+        assert len(read_jsonl(str(lineage_dir / "chunk-0.json"))) == 1
         offloaded = [c.args[0] for c in mock_run_in_thread.call_args_list]
-        assert _build_process_records in offloaded, (
-            "the QI record loop must run via self.run_in_thread, not "
-            "iterate directly on the event loop — see HB-13"
-        )
-        assert write_jsonl in offloaded
+        assert read_jsonl in offloaded
+        assert _write_lineage_input in offloaded
 
 
 # ---------------------------------------------------------------------------
@@ -1136,17 +1051,24 @@ class TestExtractMetadataOrchestration:
         out = await app.extract_metadata(metabase_input)  # type: ignore[call-arg]
 
         assert out.connection_qualified_name == "default/metabase/test"
-        assert out.view_lineage_output_prefix.endswith("/view-lineage")
-        assert out.lineage_stage_prefix.endswith("/lineage-stage")
+        assert out.connection_name == "metabase-test"
+        assert out.lineage_input_prefix == (
+            "artifacts/apps/metabase/workflows/wf-1/run-xyz/lineage-input"
+        )
+        assert out.lineage_output_prefix.endswith("/run-xyz/lineage-output")
         assert "publish-state" in out.publish_state_prefix
         assert "current-state" in out.current_state_prefix
         assert "lineage/publish-state" in out.lineage_publish_state_prefix
         assert "lineage/current-state" in out.lineage_current_state_prefix
         # transform_data must be called once per asset typename.
         assert app.transform_data.await_count == 4
-        # No task returned a residual file — nothing collected or uploaded.
+        # No task returned a residual file — nothing collected; the only upload
+        # is lineage-input/, delivered even when it holds no records.
         assert out.residual_failures is None
-        app.upload.assert_not_awaited()
+        app.upload.assert_awaited_once()
+        upload = app.upload.await_args_list[0].args[0]
+        assert upload.storage_path == out.lineage_input_prefix
+        assert Path(upload.local_path).name == "lineage-input"
         # Nothing was tolerated, so the run is complete and says so.
         assert out.status is OutputStatus.SUCCESS
 
@@ -1214,6 +1136,7 @@ class TestExtractMetadataOrchestration:
                 typename=input.typename, record_count=0
             )
         )
+        app.build_lineage_input = AsyncMock(return_value=LineageInputTaskOutput())
         type(app).run_id = property(lambda _self: "run-xyz")  # type: ignore[misc]
         # collect_residuals runs for real; only the SDK upload is stubbed.
         delivered = FileReference(
@@ -1260,12 +1183,11 @@ class TestExtractMetadataOrchestration:
         for contract in (
             MetabaseInput,
             MetabaseOutput,
-            MetabaseLineageInput,
             FetchInput,
             FilterInput,
             FetchDetailInput,
             ProcessInput,
-            BuildLineageInput,
+            LineageInputTaskInput,
             TransformTaskInput,
         ):
             assert "output_path" not in contract.model_fields, contract.__name__
@@ -1532,136 +1454,6 @@ class TestTransformedFanInAgainstARealStore:
                     tier=StorageTier.RETAINED,
                 )
             )
-
-
-# ---------------------------------------------------------------------------
-# extract_lineage — feed canonical QI NDJSON through and verify records
-# ---------------------------------------------------------------------------
-
-
-class TestExtractLineage:
-    @pytest.fixture
-    def connection(self):
-        return ConnectionRef.model_validate(
-            {
-                "attributes": {
-                    "name": "metabase-test",
-                    "qualified_name": "default/metabase/test",
-                }
-            }
-        )
-
-    @pytest.mark.asyncio
-    async def test_empty_qi_output_returns_zero_counts(self, connection, tmp_path):
-        app = MetabaseApp()
-        type(app).run_id = property(lambda _self: "run-x")  # type: ignore[misc]
-        missing_local = str(tmp_path / "nope")
-        # Download a missing storage prefix returns an empty local dir.
-        app.download = AsyncMock(
-            return_value=MagicMock(ref=FileReference(local_path=missing_local))
-        )
-        app.upload = AsyncMock(return_value=MagicMock(ref=MagicMock(storage_path="")))
-        inp = MetabaseLineageInput(
-            workflow_id="wf",
-            connection=connection,
-            connection_qualified_name="default/metabase/test",
-            view_lineage_input_prefix="artifacts/missing/view-lineage",
-        )
-        out = await app.extract_lineage(inp)  # type: ignore[call-arg]
-        assert out.process_count == 0
-        assert out.column_process_count == 0
-
-    @pytest.mark.asyncio
-    async def test_qi_input_produces_process_and_columnprocess(
-        self, connection, tmp_path
-    ):
-        # Drop a QI NDJSON file with one parseable record.
-        qi_dir = tmp_path / "qi"
-        qi_dir.mkdir()
-        record = {
-            "QUERY_ID": "default/metabase/test/questions/40",
-            "SQL": "SELECT customer_name FROM analytics.customers",
-            "QUESTION_NAME": "Top Customers",
-            "PARSED_DATA": {
-                "dbobjs": [
-                    {
-                        "name": "customers",
-                        "db": "testdata",
-                        "schema": "analytics",
-                        "type": "table",
-                        "vendor_name": "postgres",
-                    }
-                ],
-                "relationships": [
-                    {
-                        "source": {
-                            "column": "customer_name",
-                            "table": "customers",
-                            "schema": "analytics",
-                            "db": "testdata",
-                            "vendor_name": "postgres",
-                        }
-                    }
-                ],
-            },
-        }
-        (qi_dir / "out.json").write_text(json.dumps(record) + "\n")
-
-        app = MetabaseApp()
-        type(app).run_id = property(lambda _self: "run-x")  # type: ignore[misc]
-        # Mock download to hand back the local qi_dir (simulating the QI
-        # storage prefix already being materialised on disk).
-        app.download = AsyncMock(
-            return_value=MagicMock(ref=FileReference(local_path=str(qi_dir)))
-        )
-        app.upload = AsyncMock(
-            return_value=MagicMock(ref=MagicMock(storage_path="x/y"))
-        )
-        inp = MetabaseLineageInput(
-            workflow_id="wf",
-            connection=connection,
-            connection_qualified_name="default/metabase/test",
-            view_lineage_input_prefix="artifacts/wf/run-x/view-lineage",
-        )
-
-        out = await app.extract_lineage(inp)  # type: ignore[call-arg]
-        assert out.process_count == 1
-        assert out.column_process_count == 1
-
-        # ARS 2.0 producer-split: records carrying arsIdentity must land
-        # under ``lineage-stage/resolvable/`` for publish-app's Step 0
-        # resolver to pick them up. Files outside ``resolvable/`` are
-        # skipped by the resolver and flow through as plain entities. The
-        # tree sits in build_lineage_records' own scratch directory; the
-        # entrypoint only ever sees it as the reference it uploads.
-        uploaded = app.upload.await_args_list[0].args[0]
-        stage = Path(uploaded.ref.local_path) / "resolvable"
-        assert stage.parent.name == "lineage-stage"
-        p_records = [
-            json.loads(line)
-            for line in (stage / "PROCESS" / "result-0.json").read_text().splitlines()
-            if line.strip()
-        ]
-        cp_records = [
-            json.loads(line)
-            for line in (stage / "COLUMNPROCESS" / "result-0.json")
-            .read_text()
-            .splitlines()
-            if line.strip()
-        ]
-        assert len(p_records) == 1
-        assert len(cp_records) == 1
-        assert p_records[0]["typeName"] == "Process"
-        # Process input must carry an ARS 2.0 arsIdentity with
-        # noMatchAction=drop so publish-app skips the edge when the
-        # upstream Table isn't in the catalog (no Partial synthesis).
-        first_input = p_records[0]["attributes"]["inputs"][0]
-        assert first_input["attributes"]["arsIdentity"]["noMatchAction"] == "drop"
-        # ColumnProcess parent must point at the Process QN.
-        assert (
-            cp_records[0]["attributes"]["process"]["uniqueAttributes"]["qualifiedName"]
-            == p_records[0]["attributes"]["qualifiedName"]
-        )
 
 
 # ---------------------------------------------------------------------------

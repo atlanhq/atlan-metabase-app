@@ -8,9 +8,8 @@ Guards the contract every published Metabase entity carries:
 - BIProcess inputs/outputs surface as Atlas refs on ``attributes`` so the
   publish-app's ARS resolver finds the lineage (this was the v2-era
   failure mode that motivated the migration)
-- QueryIntelligence-only attributes (``metabaseSourceDatabaseName``,
-  ``metabaseSourceSchemaName``) ride along on MetabaseQuestion outputs so
-  the downstream QI node can JSONPath-read them
+- Source-database attributes (``metabaseSourceDatabaseName``,
+  ``metabaseSourceSchemaName``) ride along on MetabaseQuestion outputs
 - Sync stamp metadata is uniform across mappers
 """
 
@@ -168,9 +167,8 @@ class TestMapQuestion:
         assert attrs["metabaseQueryType"] == "native"
 
     def test_qi_extras_for_lineage(self):
-        """QueryIntelligenceNode reads metabaseSourceDatabaseName /
-        metabaseSourceSchemaName / metabaseSourceEngine via JSONPath — they
-        must land in attributes. The pyatlan_v9 model does not have these
+        """metabaseSourceDatabaseName / metabaseSourceSchemaName /
+        metabaseSourceEngine must land in attributes. The pyatlan_v9 model does not have these
         fields, so the mapper returns them as extras and the serializer
         merges them."""
         rec = QuestionRecord.from_dict(

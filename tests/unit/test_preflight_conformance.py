@@ -33,12 +33,10 @@ needed a mapping decision, recorded here rather than in a commit message:
   (``app/residuals.py``, ``app/connector.py`` step 10). The scenario pins both
   halves under one injected 503.
 
-Both entrypoints are registered. ``atlan-application-sdk-conformance`` expects
-the full matrix per ``@entrypoint`` it discovers, and this app declares two
-(``extract_metadata`` and ``extract_lineage`` in ``app/connector.py``). One
-handler serves both, so each scenario runs twice with the entrypoint named on
-``PreflightInput.entrypoint`` — the registration is the same code path under the
-input the gate would actually send, not a copy with a different label.
+The entrypoint is registered. ``atlan-application-sdk-conformance`` expects
+the full matrix per ``@entrypoint`` it discovers, and this app declares one
+(``extract_metadata`` in ``app/connector.py``), named on
+``PreflightInput.entrypoint`` — the input the gate would actually send.
 """
 
 from __future__ import annotations
@@ -98,7 +96,7 @@ MANDATORY = (
 ADVISORY = ("dashboardCountCheck", "questionCountCheck")
 OBSERVED = {*MANDATORY, *ADVISORY}
 
-ENTRYPOINTS = ("extract_metadata", "extract_lineage")
+ENTRYPOINTS = ("extract_metadata",)
 
 
 def entrypoint_matrix(scenario: str) -> pytest.MarkDecorator:

@@ -13,9 +13,8 @@ multiple test methods share the same result and assert on different
 facets. With pytest-xdist's ``--dist=loadfile`` distribution, the file is
 pinned to one worker so the expensive fixture runs once total.
 
-Filter-logic plumbing and the ``extract_lineage`` @entrypoint are unit-
-tested in ``tests/unit/test_connector.py`` (TestFilterDataTask /
-TestExtractLineage); re-running the heavy workflow only to assert
+Filter-logic plumbing and the Keifu record builder are unit-tested in
+``tests/unit/test_connector.py`` / ``tests/unit/test_keifu_records.py``; re-running the heavy workflow only to assert
 already-unit-covered code paths inflates CI time. Keep this file focused
 on the workflow-through-real-Temporal contract.
 
@@ -140,11 +139,12 @@ class TestMetabaseExtraction:
         assert extraction_result.transformed_data_prefix
 
     @pytest.mark.asyncio
-    async def test_view_lineage_output_prefix_populated(
+    async def test_lineage_prefixes_populated(
         self, extraction_result: MetabaseOutput
     ) -> None:
-        """QI reads parsed-SQL output from this prefix; must be set."""
-        assert extraction_result.view_lineage_output_prefix
+        """Keifu reads its records from, and writes lineage to, these prefixes."""
+        assert extraction_result.lineage_input_prefix.endswith("/lineage-input")
+        assert extraction_result.lineage_output_prefix.endswith("/lineage-output")
 
     @pytest.mark.asyncio
     async def test_state_prefixes_scoped_to_connection(

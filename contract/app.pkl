@@ -11,23 +11,18 @@ import "@app-contract-toolkit/Widgets.pkl"
 
 emitAppYaml = true
 
-// ---- Entrypoints (route/card split, BLDX-1342) -------------------------
+// ---- Entrypoint -------------------------------------------------------
 //
-// Two @entrypoint methods on MetabaseApp, but only ONE marketplace card —
-// extract_lineage is invoked downstream by the DAG (qi → publish →
-// extract-lineage → lineage-publish via workflowType
-// "metabase:extract-lineage"), never by the user.
+// One @entrypoint (extract_metadata) and one marketplace card.
 //
-// Toolkit ≥0.18.x (application-sdk#2351) retired the old
-// `emitEntrypoints = false` workaround, and toolkit 1.0.0 removed the
-// property: the toolkit always generates the entrypoints block, and the
-// marketplace tile is controlled by `packageId` / `marketplaceCard`.
-// With no `entrypoints` listing declared, the app stays in
-// single-entrypoint contract mode: the toolkit auto-derives one implicit
-// entrypoint carrying `package_id: "@atlan/metabase"` (from the
-// `marketplaceCard = true` default) and `marketplace_card: true`, which pins
-// the stable card ID to match the legacy Argo `app_id` — matching
-// `argo_package_names` below.
+// Toolkit 1.0.0 removed the old `emitEntrypoints` property: the toolkit
+// always generates the entrypoints block, and the marketplace tile is
+// controlled by `packageId` / `marketplaceCard`. With no `entrypoints`
+// listing declared, the app stays in single-entrypoint contract mode: the
+// toolkit auto-derives one implicit entrypoint carrying
+// `package_id: "@atlan/metabase"` (from the `marketplaceCard = true` default)
+// and `marketplace_card: true`, which pins the stable card ID to match the
+// legacy Argo `app_id` — matching `argo_package_names` below.
 //
 // We deliberately do NOT declare an explicit `entrypoints {}` listing:
 // a non-empty listing flips the toolkit into bundle mode, which stops
@@ -145,12 +140,8 @@ deploy = new DeployConfig {
 
 // ---- Workflow wiring ----
 //
-// Two @entrypoint methods on MetabaseApp (see app/connector.py):
-//   - extract_metadata  → workflow "metabase:extract-metadata"
-//   - extract_lineage   → workflow "metabase:extract-lineage"
-//
 // In App.pkl@0.10.0, `workflowTypeOverride` was folded into `workflowType`
-// directly. Set it to the explicit per-entrypoint workflow name so the
+// directly. Set it to the explicit workflow name of `extract_metadata` so the
 // first DAG node dispatches the right Temporal workflow.
 //
 // `hasPublishStep` from NativeApp is folded into `pipeline.publish`
@@ -214,54 +205,26 @@ artifactSchemas {
   }
 }
 
-// ---- Pipeline (5-node DAG, ARS 2.0 publish) ---------------------------
+// ---- Pipeline (4-node DAG) --------------------------------------------
 //
-//   extract            (this app's `extract_metadata` @entrypoint)
-//   ├──► qi            (QueryIntelligenceNode; parses metabaseQuery SQL,
-//   │                   reads inputs from transformed_data_prefix,
-//   │                   writes parsed-SQL output to view_lineage_output_prefix)
-//   ├──► publish       (typed `pipeline.publish` / PublishStep; publishes
-//   │                   Collection/Dashboard/Question/BIProcess to Atlan via
-//   │                   the publish-app)
-//   └──► extract-lineage (this app's `extract_lineage` @entrypoint —
-//                         replaces the shared LineageNode because Metabase
-//                         is a BI connector and the lineage is cross-connector;
-//                         emits ARS 2.0 Process/ColumnProcess records whose
-//                         inputs[] carry inline ``arsIdentity`` blocks with
-//                         noMatchAction=create_partial, so publish-app's
-//                         edge resolver synthesizes PartialObject/PartialField
-//                         entities on lookup miss and wires the lineage edge
-//                         to them)
-//        │
-//        └──► lineage-publish (LineagePublishNode; publishes the ARS-staged
-//                              Process/ColumnProcess records — no `enable_ars`
-//                              flag needed, the node uses ARS 2.0 by default,
-//                              and `connection_creation_enabled = false`
-//                              keeps it from clobbering the asset connection
-//                              cache)
+//   extract          (this app's `extract_metadata` @entrypoint; writes
+//                     transformed/ and the Keifu records in lineage-input/)
+//   └──► publish     (typed `pipeline.publish`; Collection/Dashboard/Question/
+//                     BIProcess, connection cache, current state)
+//        └──► qi     (QI app's KeifuWorkflow; parses each question's SQL,
+//                     resolves source tables/columns and the question against
+//                     the connection caches, writes Process/ColumnProcess to
+//                     lineage-output/)
+//             └──► lineage-publish (LineagePublishNode; publishes lineage-output/)
 //
 // Long timeouts (24h) on every long-running node — the AE default is 2h
 // which is too tight for any non-trivial publish on a large tenant
 // (matches the canonical `ErrorHandlingConfig` default in the toolkit's
 // `PublishStep`).
 //
-// `publish` comes from the TYPED `pipeline.publish` step below — it is the one
-// node whose typed and direct forms carry different defaults. The other three
-// stay in `extraNodes`:
-//   - `extract-lineage` — no typed step exists; it dispatches this app's own
-//     `metabase:extract-lineage` workflow.
-//   - `lineage-publish` — a typed step exists and is exactly equivalent, but
-//     using it would list the node ahead of `extract-lineage`, which it
-//     depends on; see that node's note.
-//   - `qi` — a typed step exists (`pipeline.parseQueries`) and would express
-//     this node exactly, `vendorKey` included. Left here so this change stays
-//     scoped to the publish regression; moving it is behaviour-neutral
-//     (`ParseQueriesStep` is an empty subclass of `QueryIntelligenceNode`)
-//     but shifts node order, so it belongs in its own change.
-//
-// `generateDAG()` appends every `extraNodes` entry AFTER the typed slots, in
-// declaration order — so the order these are declared in is the order they
-// appear in the generated manifest, following `extract` and `publish`.
+// `qi` and `lineage-publish` live in `extraNodes`, which `generateDAG()`
+// appends after the typed slots in declaration order, so the manifest lists
+// them in dependency order.
 
 // ---- Publish (typed pipeline step) ------------------------------------
 //
@@ -291,121 +254,46 @@ pipeline {
     }
 
     // `lineagePublish` is intentionally left unset — the lineage-publish node
-    // is declared in `extraNodes` instead. See its note there.
+    // is declared in `extraNodes`, after `qi`, which it depends on.
   }
 }
 
 extraNodes {
-  ["qi"] = new QueryIntelligenceNode {
-    displayName = "Parse Metabase Question SQL"
-    // Metabase questions can target any backend (Snowflake, Redshift,
-    // Postgres, H2, BigQuery, …), so SQL dialect must be resolved
-    // per-record rather than from a single connector-wide `vendorName`.
-    // The connector emits `attributes.metabaseSourceEngine` on each
-    // MetabaseQuestion; QI reads that via `vendorKey` to pick the right
-    // parser. Without this, QI defaults to its Oracle fallback and every
-    // Snowflake/Redshift `LIMIT n` clause fails with a syntax error.
-    vendorKey = "attributes.metabaseSourceEngine"
-    sqlKey = "attributes.metabaseQuery"
-    catalogKey = "attributes.metabaseSourceDatabaseName"
-    schemaKey = "attributes.metabaseSourceSchemaName"
-    timestampKey = ""
-    mineOutputType = "json"
-    parsingMode = "competitive"
-    inputPrefix = "$.extract.outputs.transformed_data_prefix"
-    outputPrefix = "$.extract.outputs.view_lineage_output_prefix"
-    errorHandling = new ErrorHandlingConfig {
-      startToCloseTimeoutSeconds = 86400
-    }
-  }
-  ["extract-lineage"] = new DAGNode {
-    displayName = "Build Metabase Cross-Connector Lineage"
-    workflowType = "metabase:extract-lineage"
-    appName = "metabase"
-    taskQueue = "atlan-metabase-{deployment_name}"
-    errorHandling = new ErrorHandlingConfig {
-      startToCloseTimeoutSeconds = 86400
-    }
+  // Keifu: a plain DAGNode on the QI task queue (the typed QueryIntelligenceNode
+  // is QI's parse mode, a different workflow). Args are hyphen-keyed.
+  // `connection-qualified-names` is left out: empty means the run connection
+  // plus every warehouse connector's caches, as a question can read any of them.
+  ["qi"] = new DAGNode {
+    displayName = "Build Metabase Question Lineage"
+    workflowType = "KeifuWorkflow"
+    appName = "query-intelligence"
+    taskQueue = "atlan-query-intelligence-{deployment_name}"
     args {
-      ["workflow_id"] = "{{workflow-id}}"
-      ["connection"] = "{{connection}}"
-      ["connection_qualified_name"] = "$.extract.outputs.connection_qualified_name"
-      ["view_lineage_input_prefix"] = "$.extract.outputs.view_lineage_output_prefix"
-      // The platform routes child workflows to the agent queue
-      // (``atlan-metabase-<agent-name>``) only when ``agent_json`` is
-      // present in the args and ``extraction_method == "agent"``. Without
-      // these two, ``{deployment_name}`` substitutes to ``"production"``
-      // and the child lands on ``atlan-metabase-production``.
-      // Mirrors the ``extract`` node's args.
-      ["extraction_method"] = "{{extraction-method}}"
-      ["agent_json"] = "{{agent-json}}"
+      ["connection-qualified-name"] = "$.extract.outputs.connection_qualified_name"
+      ["connection-name"] = "$.extract.outputs.connection_name"
+      ["input-prefix"] = "$.extract.outputs.lineage_input_prefix"
+      ["output-prefix"] = "$.extract.outputs.lineage_output_prefix"
+      // Resolve against the cache `publish` just built, so new questions are found.
+      ["use-cache"] = true
+      // Placeholders would be typed Table/Column, which a MetabaseQuestion can't parent.
+      ["create-partial-assets"] = false
     }
-    dependsOn = null
-    dependsOnCondition = new DependencyCondition {
-      andConditions {
-        new DependencyCondition {
-          nodeId = "qi"
-          tag = "success"
-        }
-        new DependencyCondition {
-          nodeId = "publish"
-          tag = "success"
-        }
-      }
-    }
-  }
-  // ARS 2.0 lineage publish — a PublishNode-class read of the
-  // Process/ColumnProcess records emitted by `extract-lineage`, resolved via
-  // publish-app's modern ARS resolver (the shared `lineage-app` is
-  // intentionally skipped).
-  //
-  // Declared HERE, after `extract-lineage`, so the generated manifest lists
-  // the nodes in dependency order. The typed `pipeline.publish.lineagePublish`
-  // form is exactly equivalent — `LineagePublishStep` is an empty subclass of
-  // `LineagePublishNode`, so both emit an identical node — but `generateDAG()`
-  // renders the nested form in a fixed slot immediately after `publish`, ahead
-  // of the trailing `extraNodes` loop. Because `extract-lineage` is a custom
-  // node and can only live in `extraNodes`, a nested lineage-publish would
-  // ALWAYS be listed before the node it depends on; the two cannot both be
-  // satisfied. Listing order is presentational — AE resolves execution from
-  // `depends_on`, and the chain qi+publish → extract-lineage → lineage-publish
-  // is unaffected either way — so this is readability, not correctness.
-  //
-  // Contrast with `publish` above, which HAD to move to the typed step:
-  // `PublishStep` is the toolkit's one non-subclass step, re-declaring
-  // `PublishNode`'s fields with inverted defaults.
-  //
-  // The prefixes are repointed off the toolkit defaults
-  // (`$.extract.outputs.lineage_*`) onto this app's `extract-lineage`
-  // entrypoint outputs, since the ARS staging is produced there.
-  //
-  // The connection-cache gates are NOT pinned: `LineagePublishNode` already
-  // defaults both to `false` upstream (BLDX-1299). That default is
-  // load-bearing — the connection-cache index is built by the asset publish
-  // step from Database/Schema/Table-class rows, and letting lineage-publish
-  // rebuild it from lineage-stage data (Process / ColumnProcess) would
-  // overwrite the asset crawler's index and break qualified-name lookups for
-  // miners and BI lineage builders.
-  ["lineage-publish"] = new LineagePublishNode {
-    upstream = "extract-lineage"
-    transformedDataPrefix = "$.extract-lineage.outputs.lineage_stage_prefix"
-    publishStatePrefix = "$.extract-lineage.outputs.lineage_publish_state_prefix"
-    currentStatePrefix = "$.extract-lineage.outputs.lineage_current_state_prefix"
-
-    // This app fans lineage-publish off `extract-lineage` only, so it must not
-    // also gate on the asset publish node. `waitForAssetPublish = false` drops
-    // that leg, and the explicit dependsOn/dependsOnCondition pair below
-    // replaces the node's computed listing form with the tag-conditioned form
-    // this DAG needs.
-    waitForAssetPublish = false
-
+    dependsOn { "publish" }
     errorHandling = new ErrorHandlingConfig {
       startToCloseTimeoutSeconds = 86400
     }
-    dependsOn = null
-    dependsOnCondition = new DependencyCondition {
-      nodeId = "extract-lineage"
-      tag = "success"
+  }
+  // Cache gates stay at the LineagePublishNode default (false): rebuilding the
+  // connection cache from Process/ColumnProcess would overwrite the asset
+  // publish's index and break the next run's resolution.
+  ["lineage-publish"] = new LineagePublishNode {
+    upstream = "qi"
+    assetPublishNode = "publish"
+    transformedDataPrefix = "$.extract.outputs.lineage_output_prefix"
+    publishStatePrefix = "$.extract.outputs.lineage_publish_state_prefix"
+    currentStatePrefix = "$.extract.outputs.lineage_current_state_prefix"
+    errorHandling = new ErrorHandlingConfig {
+      startToCloseTimeoutSeconds = 86400
     }
   }
 }
