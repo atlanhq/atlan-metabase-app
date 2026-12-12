@@ -159,7 +159,7 @@ wheels = [
 
 [[package]]
 name = "atlan-metabase-app"
-version = "2.4.11"
+version = "2.4.12"
 source = { editable = "." }
 dependencies = [
     { name = "atlan-application-sdk", extra = ["iam-auth", "pandas", "workflows"] },
