@@ -60,6 +60,7 @@ from app.contracts import (
 )
 from app.errors import MissingTypenameInputError
 from app.paths import transformed_file, transformed_leaf
+from app.qualified_names import question_qn
 
 
 def _fake_upload_refs(input: UploadRefsInput) -> UploadRefsOutput:
@@ -873,7 +874,7 @@ class TestWriteTransformedRecords:
 # SDK's self.run_in_thread (dedicated sdk-blocking-* pool, isolated from
 # Temporal's own worker pool), not bare asyncio.to_thread. These tests spy on
 # run_in_thread on a few representative call sites (one write_jsonl site, one
-# read_jsonl site, and the build_lineage_input record builder) so a future revert
+# read_jsonl site, and the build_lineage_input record streamer) so a future revert
 # of the offload fails loudly instead of silently.
 
 
@@ -951,7 +952,7 @@ class TestRunInThreadOffload:
 
     @pytest.mark.asyncio
     async def test_build_lineage_input_offloads_record_building(self, tmp_path):
-        """build_lineage_input reads and builds the records via self.run_in_thread."""
+        """build_lineage_input streams and builds the records via self.run_in_thread."""
         questions = tmp_path / "questions.json"
         write_jsonl(
             str(questions),
@@ -980,9 +981,14 @@ class TestRunInThreadOffload:
         assert out.lineage_input is not None
         lineage_dir = Path(out.lineage_input.local_path or "")
         assert lineage_dir.name == "lineage-input"
-        assert len(read_jsonl(str(lineage_dir / "chunk-0.json"))) == 1
+        records = read_jsonl(str(lineage_dir / "chunk-0.json"))
+        assert len(records) == 1
+        # The task must thread its own connection QN into each record, so
+        # Keifu attaches the lineage to the published MetabaseQuestion.
+        assert records[0]["target"]["targetName"] == question_qn(
+            "default/metabase/test", 7
+        )
         offloaded = [c.args[0] for c in mock_run_in_thread.call_args_list]
-        assert read_jsonl in offloaded
         assert _write_lineage_input in offloaded
 
 

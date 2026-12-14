@@ -88,7 +88,7 @@ from app.paths import (
     transformed_leaf,
 )
 from app.residuals import RESIDUAL_DIR, RESIDUAL_FAILURES_FILE, residual_ref
-from app.utils import read_jsonl, write_jsonl
+from app.utils import iter_jsonl, read_jsonl, write_jsonl
 
 logger = get_logger(__name__)
 
@@ -148,20 +148,26 @@ def _write_transformed_records(
 
 
 def _write_lineage_input(
-    out_file: str, questions: list[dict[str, Any]], connection_qualified_name: str
+    out_file: str, questions_file: str | None, connection_qualified_name: str
 ) -> int:
-    """Build one Keifu record per eligible question and write them as NDJSON."""
-    records = [
-        record
-        for raw in questions
-        if (
-            record := build_etl_record(
+    """Build one Keifu record per eligible question and write them as NDJSON.
+
+    Streams: each question is read, turned into its record and written before
+    the next is read, so memory stays bounded by one question however large
+    the catalog or its SQL.
+    """
+    os.makedirs(os.path.dirname(out_file), exist_ok=True)
+    count = 0
+    with open(out_file, "wb") as fh:
+        for raw in iter_jsonl(questions_file):
+            record = build_etl_record(
                 QuestionRecord.from_dict(raw), connection_qualified_name
             )
-        )
-    ]
-    write_jsonl(out_file, records)
-    return len(records)
+            if record is None:
+                continue
+            fh.write(orjson.dumps(record) + b"\n")
+            count += 1
+    return count
 
 
 # ---------------------------------------------------------------------------
@@ -656,17 +662,13 @@ class MetabaseApp(App):
         self, input: LineageInputTaskInput
     ) -> LineageInputTaskOutput:
         """Write one Keifu record per SQL-backed question to ``lineage-input/``."""
-        questions = await self.run_in_thread(
-            read_jsonl,
-            input.questions_processed_file.local_path
-            if input.questions_processed_file
-            else "",
-        )
         lineage_dir = os.path.join(task_scratch_dir("lineage-input"), "lineage-input")
         count = await self.run_in_thread(
             _write_lineage_input,
             os.path.join(lineage_dir, "chunk-0.json"),
-            questions,
+            input.questions_processed_file.local_path
+            if input.questions_processed_file
+            else None,
             input.connection_qualified_name,
         )
         logger.info("build_lineage_input: wrote %d records", count)
