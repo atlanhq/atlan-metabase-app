@@ -1,7 +1,7 @@
 exclude: ^app/generated/
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.6.4
+    rev: v0.11.2
     hooks:
       - id: ruff
         exclude: ^app/generated/
@@ -18,15 +18,6 @@ repos:
     rev: v1.1.379
     hooks:
       - id: pyright
-        exclude: ^app/generated/
-  - repo: https://github.com/pycqa/isort
-    rev: 5.13.2
-    hooks:
-      - id: isort
-        name: isort (python)
-        entry: isort
-        types: [python]
-        args: ["--profile", "black"]
         exclude: ^app/generated/
   - repo: https://github.com/compilerla/conventional-pre-commit
     rev: v4.0.0
