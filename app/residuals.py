@@ -26,7 +26,7 @@ import os
 from datetime import datetime, timezone
 from typing import Any
 
-import orjson
+import msgspec
 from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.observability.logger_adaptor import get_logger
 
@@ -60,7 +60,7 @@ def record_residual_failure(output_path: str, category: str, **detail: Any) -> N
         }
         path = os.path.join(residual_dir, RESIDUAL_FAILURES_FILE)
         with open(path, "ab") as fh:
-            fh.write(orjson.dumps(record) + b"\n")
+            fh.write(msgspec.json.encode(record) + b"\n")
     except OSError:
         logger.warning(
             "Failed to write residual-failure record for category=%s",

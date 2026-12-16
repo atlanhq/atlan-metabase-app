@@ -11,7 +11,7 @@ Legacy reference:
 
 from typing import Any, Dict, List, Set
 
-import orjson
+import msgspec
 from application_sdk.observability.logger_adaptor import get_logger
 
 logger = get_logger(__name__)
@@ -34,8 +34,8 @@ def parse_filter_arg(value: Any) -> Dict:
         return value
     if isinstance(value, str):
         try:
-            return orjson.loads(value)
-        except orjson.JSONDecodeError:
+            return msgspec.json.decode(value)
+        except msgspec.DecodeError:
             logger.warning(
                 "Filter arg %r is not valid JSON; treating as empty filter",
                 value,

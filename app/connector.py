@@ -20,7 +20,7 @@ import shutil
 import time
 from typing import Any
 
-import orjson
+import msgspec
 from application_sdk.app import App, entrypoint, task
 from application_sdk.contracts.base import OutputStatus
 from application_sdk.contracts.storage import (
@@ -151,7 +151,7 @@ def _write_transformed_records(
             entity = _map_one_record(typename, raw, ctx)
             if entity is None:
                 continue
-            fh.write(orjson.dumps(entity) + b"\n")
+            fh.write(msgspec.json.encode(entity) + b"\n")
             count += 1
     return count
 

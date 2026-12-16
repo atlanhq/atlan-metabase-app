@@ -69,7 +69,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import orjson
+import msgspec
 from application_sdk.observability.logger_adaptor import get_logger
 
 logger = get_logger(__name__)
@@ -272,8 +272,8 @@ def iter_qi_records(input_path: str | Path) -> Iterator[dict[str, Any]]:
             if not line:
                 continue
             try:
-                yield orjson.loads(line)
-            except orjson.JSONDecodeError:
+                yield msgspec.json.decode(line)
+            except msgspec.DecodeError:
                 logger.warning("Skipping unparseable QI line in %s", f, exc_info=True)
                 continue
 
@@ -355,8 +355,8 @@ def parse_qi_record(
             continue
         if isinstance(candidate, str):
             try:
-                candidate = orjson.loads(candidate)
-            except orjson.JSONDecodeError:
+                candidate = msgspec.json.decode(candidate)
+            except msgspec.DecodeError:
                 logger.warning(
                     "QI record %r has unparseable parsed-SQL payload; skipping candidate",
                     query_id,

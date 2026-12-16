@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import orjson
+import msgspec
 from application_sdk.common.asset_serialization import entity_bytes
 from application_sdk.common.entity_envelope import EntityEnvelopePolicy, EnvelopeShape
 from pyatlan_v9.model.assets import (
@@ -356,7 +356,7 @@ def serialize_entity(
     (see :func:`map_question`); they have no field on the asset, so they are
     merged into ``attributes`` after serialization.
     """
-    entity: dict[str, Any] = orjson.loads(
+    entity: dict[str, Any] = msgspec.json.decode(
         entity_bytes(asset, entity_type=asset.type_name, envelope=ENTITY_ENVELOPE)
     )
     if extra_attributes:
