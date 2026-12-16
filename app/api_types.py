@@ -98,10 +98,8 @@ class QuestionRecord:
     query_type: str | None
     metabase_database_name: str | None
     metabase_schema_name: str | None
-    # Atlan-mapped SQL dialect (snowflake, redshift, postgres, h2, …).
-    # Surfaced to QI via ``attributes.metabaseSourceEngine`` so the parser
-    # routes by per-record vendor instead of the broken
-    # ``vendorName = "metabase"`` default that collapsed to Oracle.
+    # Atlan connector name of the question's database (snowflake, postgres, h2, …);
+    # the SQL dialect and connector of its Keifu record.
     metabase_source_engine: str | None
     collection_id: Any | None
     collection_name: str | None
