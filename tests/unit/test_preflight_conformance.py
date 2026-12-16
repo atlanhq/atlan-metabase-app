@@ -783,19 +783,19 @@ async def test_probe_deadline_scales_with_the_remaining_gate_budget(
             budget=float(budget),
             background_stopped=len(closed_clients) == index,
         )
-        assert this_run and all(
-            deadline < budget for deadline in this_run
-        ), "every probe deadline must stay inside its own attempt's budget"
+        assert this_run and all(deadline < budget for deadline in this_run), (
+            "every probe deadline must stay inside its own attempt's budget"
+        )
         # Within one attempt the budget only shrinks as probes consume it.
         assert this_run == sorted(this_run, reverse=True)
         first_deadlines.append(this_run[0])
 
-    assert first_deadlines == sorted(
-        first_deadlines, reverse=True
-    ), "a shrinking remaining budget must shrink the probe deadline"
-    assert len(set(first_deadlines)) == len(
-        budgets
-    ), "each budget must produce its own deadline, not a constant"
+    assert first_deadlines == sorted(first_deadlines, reverse=True), (
+        "a shrinking remaining budget must shrink the probe deadline"
+    )
+    assert len(set(first_deadlines)) == len(budgets), (
+        "each budget must produce its own deadline, not a constant"
+    )
 
 
 # =============================================================================

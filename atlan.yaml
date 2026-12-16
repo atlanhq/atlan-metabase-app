@@ -9,6 +9,14 @@ icon_url: https://assets.atlan.com/assets/metabase.svg
 visibility: public
 build_tag: v1
 self_deployed_runtime: true
+names:
+  app: metabase
+  registered_app_name: metabase
+  step_name: metabase
+  workflow_type: metabase:extract-metadata
+  task_queue_prefix: atlan-metabase
+  connector_config_name: atlan-connectors-metabase
+  persistent_name: metabase
 entrypoints:
 - name: metabase
   display_name: Metabase Assets
