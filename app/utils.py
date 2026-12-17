@@ -5,6 +5,7 @@ from __future__ import annotations
 import html
 import os
 import re
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any
 
@@ -73,26 +74,34 @@ def write_jsonl(local_path: str, records: list[dict[str, Any]]) -> None:
             fh.write(msgspec.json.encode(record) + b"\n")
 
 
-def read_jsonl(local_path: str | None) -> list[dict[str, Any]]:
-    """Read newline-delimited JSON records from *local_path*.
+def iter_jsonl(local_path: str | None) -> Iterator[dict[str, Any]]:
+    """Yield newline-delimited JSON records from *local_path*, one at a time.
 
-    Missing or ``None`` paths return ``[]`` so callers can pass a
+    Streams the file so memory stays bounded by one line, not the whole file.
+    Missing or ``None`` paths yield nothing so callers can pass a
     ``FileReference.local_path`` (which is itself ``str | None``) without an
     extra guard.
     """
     if not local_path or not os.path.isfile(local_path):
-        return []
-    records: list[dict[str, Any]] = []
+        return
     with open(local_path, "rb") as fh:
         for line in fh:
             line = line.strip()
             if not line:
                 continue
             try:
-                records.append(msgspec.json.decode(line))
+                yield msgspec.json.decode(line)
             except (msgspec.DecodeError, UnicodeDecodeError):
                 logger.warning(
                     "Skipping unparseable JSONL line in %s", local_path, exc_info=True
                 )
                 continue
-    return records
+
+
+def read_jsonl(local_path: str | None) -> list[dict[str, Any]]:
+    """Read newline-delimited JSON records from *local_path* into a list.
+
+    Missing or ``None`` paths return ``[]``. Prefer :func:`iter_jsonl` when the
+    records can be processed one at a time.
+    """
+    return list(iter_jsonl(local_path))
