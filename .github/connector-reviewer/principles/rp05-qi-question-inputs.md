@@ -2,20 +2,21 @@
 id: RP05
 applies-to: [app, contract]
 ---
-# Each question hands QueryIntelligence its SQL, scope and dialect under the keys the contract names
+# Each question's Keifu record hands QueryIntelligence its SQL, scope and dialect
 
-Principle: The `qi` node in `contract/app.pkl` reads four question attributes by name:
-`metabaseQuery`, `metabaseSourceDatabaseName`, `metabaseSourceSchemaName` and
-`metabaseSourceEngine`. The code emits exactly those. The engine value is a dialect name
-QueryIntelligence knows, mapped from the Metabase engine through `METABASE_ATLAN_SOURCE_ENGINE_MAP`,
-and an empty engine is left out rather than sent as an empty string.
+Principle: The `qi` node in `contract/app.pkl` runs Keifu on the records in `lineage-input/`,
+one per SQL-backed question, built by `build_etl_record` in `app/lineage/keifu_records.py`. Each
+record carries the question's SQL, its default database and schema, and a dialect name
+QueryIntelligence knows, mapped from the Metabase engine through `METABASE_ATLAN_SOURCE_ENGINE_MAP`.
+A missing database or schema is left out rather than sent as an empty string, and a question with
+no SQL or no engine gets no record. QueryIntelligence reads nothing from the question asset.
 Why: QueryIntelligence does not fail on a missing or unknown value. It falls back to a default
 parser, and a past release lost about half of all SQL lineage because every query was parsed as the
 wrong dialect.
 Ask:
-- Does the diff rename, drop or move one of these attributes, or change a `qi` node key, without changing the other side?
+- Does the diff rename, drop or move a record field, or change the `lineage-input/` prefix or a `qi` node arg, without changing the other side?
 - For a new or changed Metabase engine, which dialect name reaches QueryIntelligence, and is an unmapped engine passed through raw?
-- Can an empty string reach `metabaseSourceEngine` or a scope attribute where leaving the attribute out was intended?
+- Can an empty string reach a record's dialect, database or schema where leaving the field out, or skipping the record, was intended?
 Don't flag: manifest and form-key drift, which conformance reports (`K006`, `K019`), and stale
 generated files (`K003`, `K004`). Do not flag an engine added to the map with a stated dialect name.
 Severity: High when SQL lineage for a supported engine would be dropped or parsed as the wrong
