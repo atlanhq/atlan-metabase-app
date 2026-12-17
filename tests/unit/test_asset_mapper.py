@@ -8,13 +8,14 @@ Guards the contract every published Metabase entity carries:
 - BIProcess inputs/outputs surface as Atlas refs on ``attributes`` so the
   publish-app's ARS resolver finds the lineage (this was the v2-era
   failure mode that motivated the migration)
-- Source-database attributes (``metabaseSourceDatabaseName``,
-  ``metabaseSourceSchemaName``) ride along on MetabaseQuestion outputs
+- MetabaseQuestion outputs carry only typedef attributes: the source
+  database/schema/engine travel on the Keifu lineage records, not the asset
 - Sync stamp metadata is uniform across mappers
 """
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -46,6 +47,11 @@ CTX: dict[str, Any] = dict(
 )
 
 
+def _entity(asset: Any) -> dict[str, Any]:
+    """Decode the bytes :func:`serialize_entity` writes to the transformed JSONL."""
+    return json.loads(serialize_entity(asset))
+
+
 # ---------------------------------------------------------------------------
 # Collection
 # ---------------------------------------------------------------------------
@@ -54,7 +60,7 @@ CTX: dict[str, Any] = dict(
 class TestMapCollection:
     def test_name_and_qualified_name(self):
         rec = CollectionRecord.from_dict({"id": 7, "name": "Marketing"})
-        out = serialize_entity(map_collection(rec, **CTX))
+        out = _entity(map_collection(rec, **CTX))
         attrs = out["attributes"]
         assert out["typeName"] == "MetabaseCollection"
         assert attrs["name"] == "Marketing"
@@ -64,7 +70,7 @@ class TestMapCollection:
         rec = CollectionRecord.from_dict(
             {"id": 7, "name": "Marketing", "sourceURL": "http://m/collection/7"}
         )
-        out = serialize_entity(map_collection(rec, **CTX))
+        out = _entity(map_collection(rec, **CTX))
         assert out["attributes"]["sourceURL"] == "http://m/collection/7"
 
     def test_is_personal_from_owner_id(self):
@@ -72,14 +78,14 @@ class TestMapCollection:
             {"id": 7, "name": "Mine", "personal_owner_id": 42}
         )
         rec_shared = CollectionRecord.from_dict({"id": 8, "name": "Shared"})
-        out_personal = serialize_entity(map_collection(rec_personal, **CTX))
-        out_shared = serialize_entity(map_collection(rec_shared, **CTX))
+        out_personal = _entity(map_collection(rec_personal, **CTX))
+        out_shared = _entity(map_collection(rec_shared, **CTX))
         assert out_personal["attributes"]["metabaseIsPersonalCollection"] is True
         assert out_shared["attributes"]["metabaseIsPersonalCollection"] is False
 
     def test_sync_metadata_stamped(self):
         rec = CollectionRecord.from_dict({"id": 7, "name": "Marketing"})
-        out = serialize_entity(map_collection(rec, **CTX))
+        out = _entity(map_collection(rec, **CTX))
         attrs = out["attributes"]
         assert attrs["connectorName"] == "metabase"
         assert attrs["connectionName"] == "local-test"
@@ -98,7 +104,7 @@ class TestMapCollection:
 class TestMapDashboard:
     def test_name_and_qualified_name(self):
         rec = DashboardRecord.from_dict({"id": 100, "name": "Sales"})
-        out = serialize_entity(map_dashboard(rec, **CTX))
+        out = _entity(map_dashboard(rec, **CTX))
         attrs = out["attributes"]
         assert out["typeName"] == "MetabaseDashboard"
         assert attrs["name"] == "Sales"
@@ -106,7 +112,7 @@ class TestMapDashboard:
 
     def test_question_count_from_cards(self):
         rec = DashboardRecord.from_dict({"id": 100, "name": "Sales", "cards_count": 5})
-        out = serialize_entity(map_dashboard(rec, **CTX))
+        out = _entity(map_dashboard(rec, **CTX))
         assert out["attributes"]["metabaseQuestionCount"] == 5
 
     def test_collection_relationship_ref(self):
@@ -117,7 +123,7 @@ class TestMapDashboard:
                 "collection": {"id": 7, "name": "Marketing"},
             }
         )
-        out = serialize_entity(map_dashboard(rec, **CTX))
+        out = _entity(map_dashboard(rec, **CTX))
         attrs = out["attributes"]
         assert attrs["metabaseCollectionName"] == "Marketing"
         assert attrs["metabaseCollectionQualifiedName"] == f"{CONN_QN}/collections/7"
@@ -130,7 +136,7 @@ class TestMapDashboard:
 
     def test_no_collection_means_no_collection_ref(self):
         rec = DashboardRecord.from_dict({"id": 100, "name": "Sales"})
-        out = serialize_entity(map_dashboard(rec, **CTX))
+        out = _entity(map_dashboard(rec, **CTX))
         # No collection_id → no relationship ref emitted, not even a null.
         assert "metabaseCollection" not in out["attributes"]
         assert "relationshipAttributes" not in out
@@ -144,8 +150,7 @@ class TestMapDashboard:
 class TestMapQuestion:
     def test_name_and_qualified_name(self):
         rec = QuestionRecord.from_dict({"id": 200, "name": "Top Customers"})
-        asset, extras = map_question(rec, **CTX)
-        out = serialize_entity(asset, extras)
+        out = _entity(map_question(rec, **CTX))
         attrs = out["attributes"]
         assert out["typeName"] == "MetabaseQuestion"
         assert attrs["name"] == "Top Customers"
@@ -160,17 +165,15 @@ class TestMapQuestion:
                 "query_type": "native",
             }
         )
-        asset, extras = map_question(rec, **CTX)
-        out = serialize_entity(asset, extras)
+        out = _entity(map_question(rec, **CTX))
         attrs = out["attributes"]
         assert attrs["metabaseQuery"] == "SELECT * FROM customers"
         assert attrs["metabaseQueryType"] == "native"
 
-    def test_qi_extras_for_lineage(self):
-        """metabaseSourceDatabaseName / metabaseSourceSchemaName /
-        metabaseSourceEngine must land in attributes. The pyatlan_v9 model does not have these
-        fields, so the mapper returns them as extras and the serializer
-        merges them."""
+    def test_source_scope_not_on_asset(self):
+        """The source database, schema and engine are not MetabaseQuestion
+        typedef attributes, so they are not written on the asset. They reach
+        QueryIntelligence through the question's Keifu record instead."""
         rec = QuestionRecord.from_dict(
             {
                 "id": 200,
@@ -180,32 +183,8 @@ class TestMapQuestion:
                 "metabase_source_engine": "snowflake",
             }
         )
-        asset, extras = map_question(rec, **CTX)
-        assert extras == {
-            "metabaseSourceDatabaseName": "analytics_db",
-            "metabaseSourceSchemaName": "public",
-            "metabaseSourceEngine": "snowflake",
-        }
-        out = serialize_entity(asset, extras)
-        assert out["attributes"]["metabaseSourceDatabaseName"] == "analytics_db"
-        assert out["attributes"]["metabaseSourceSchemaName"] == "public"
-        assert out["attributes"]["metabaseSourceEngine"] == "snowflake"
-
-    def test_engine_extra_omitted_when_empty(self):
-        """An empty engine must NOT land in attributes — the QI node treats
-        a missing ``vendorKey`` lookup as 'fall through to default', which
-        is what we want for records the connector couldn't resolve. An
-        empty string would route every such query through the empty-string
-        parser branch (effectively the same Oracle fallback we're fixing)."""
-        rec = QuestionRecord.from_dict(
-            {
-                "id": 200,
-                "name": "Top Customers",
-                "metabase_source_engine": "",
-            }
-        )
-        _, extras = map_question(rec, **CTX)
-        assert "metabaseSourceEngine" not in extras
+        attrs = _entity(map_question(rec, **CTX))["attributes"]
+        assert not any(key.startswith("metabaseSource") for key in attrs)
 
     def test_dashboard_count_surfaced_without_relationship(self):
         """``metabaseDashboardCount`` (int) must reflect the dashboards a
@@ -225,16 +204,14 @@ class TestMapQuestion:
                 ],
             }
         )
-        asset, extras = map_question(rec, **CTX)
-        out = serialize_entity(asset, extras)
+        out = _entity(map_question(rec, **CTX))
         assert out["attributes"]["metabaseDashboardCount"] == 2
         assert "metabaseDashboards" not in out["attributes"]
         assert "relationshipAttributes" not in out
 
-    def test_collection_relationship_ref_alongside_qi_extras(self):
-        """The collection ref and the QI extras share ``attributes``: the
-        extras are merged after serialization and must not displace the
-        flattened relationship ref."""
+    def test_collection_relationship_ref_flattened(self):
+        """The collection ref is flattened into ``attributes`` beside the
+        scalars, with no ``relationshipAttributes`` key."""
         rec = QuestionRecord.from_dict(
             {
                 "id": 200,
@@ -243,14 +220,12 @@ class TestMapQuestion:
                 "metabase_database_name": "ANALYTICS",
             }
         )
-        asset, extras = map_question(rec, **CTX)
-        out = serialize_entity(asset, extras)
+        out = _entity(map_question(rec, **CTX))
         attrs = out["attributes"]
         rel = attrs["metabaseCollection"]
         assert rel["typeName"] == "MetabaseCollection"
         assert rel["uniqueAttributes"]["qualifiedName"] == f"{CONN_QN}/collections/7"
         assert attrs["metabaseCollectionQualifiedName"] == f"{CONN_QN}/collections/7"
-        assert attrs["metabaseSourceDatabaseName"] == "ANALYTICS"
         assert "relationshipAttributes" not in out
 
 
@@ -264,7 +239,7 @@ class TestMapBIProcess:
         rec = BIProcessLineageRecord(
             name="Top Customers", question_id=200, dashboard_ids=[100]
         )
-        out = serialize_entity(map_bi_process(rec, **CTX))
+        out = _entity(map_bi_process(rec, **CTX))
         attrs = out["attributes"]
         assert out["typeName"] == "BIProcess"
         assert attrs["name"] == "Top Customers"
@@ -272,7 +247,7 @@ class TestMapBIProcess:
 
     def test_inputs_carry_metabase_question_ref(self):
         rec = BIProcessLineageRecord(name="Q", question_id=200, dashboard_ids=[100])
-        out = serialize_entity(map_bi_process(rec, **CTX))
+        out = _entity(map_bi_process(rec, **CTX))
         inputs = out["attributes"]["inputs"]
         assert len(inputs) == 1
         assert inputs[0]["typeName"] == "MetabaseQuestion"
@@ -284,7 +259,7 @@ class TestMapBIProcess:
         rec = BIProcessLineageRecord(
             name="Q", question_id=200, dashboard_ids=[100, 101, 102]
         )
-        out = serialize_entity(map_bi_process(rec, **CTX))
+        out = _entity(map_bi_process(rec, **CTX))
         outputs = out["attributes"]["outputs"]
         assert len(outputs) == 3
         qns = {o["uniqueAttributes"]["qualifiedName"] for o in outputs}
@@ -297,7 +272,7 @@ class TestMapBIProcess:
 
     def test_blank_name_falls_back_to_question_id(self):
         rec = BIProcessLineageRecord(name="", question_id=200, dashboard_ids=[100])
-        out = serialize_entity(map_bi_process(rec, **CTX))
+        out = _entity(map_bi_process(rec, **CTX))
         assert out["attributes"]["name"] == "200"
         assert (
             out["attributes"]["qualifiedName"] == f"{CONN_QN}/questions_dashboards/200"
@@ -354,7 +329,7 @@ class TestSerializeEntity:
         ],
     )
     def test_emits_typename_status_attributes(self, factory, record):
-        out = serialize_entity(factory(record, **CTX))
+        out = _entity(factory(record, **CTX))
         assert set(out.keys()) >= {"typeName", "status", "attributes"}
         assert out["status"] == "ACTIVE"
         assert isinstance(out["attributes"], dict)
@@ -383,9 +358,7 @@ class TestBlankNameFallsBackToId:
     )
     def test_blank_name_uses_metabase_id(self, factory, record_cls, segment, raw_name):
         rec = record_cls.from_dict({"id": 42, "name": raw_name})
-        result = factory(rec, **CTX)
-        asset = result[0] if isinstance(result, tuple) else result
-        attrs = serialize_entity(asset)["attributes"]
+        attrs = _entity(factory(rec, **CTX))["attributes"]
         assert attrs["name"] == "42"
         assert attrs["qualifiedName"] == f"{CONN_QN}/{segment}/42"
 
@@ -403,7 +376,7 @@ class TestBIProcessLineageChannel:
     @pytest.mark.parametrize("key", ["inputs", "outputs"])
     def test_lineage_refs_not_duplicated_in_relationship_attributes(self, key):
         rec = BIProcessLineageRecord(name="Q", question_id=200, dashboard_ids=[100])
-        out = serialize_entity(map_bi_process(rec, **CTX))
+        out = _entity(map_bi_process(rec, **CTX))
         # present on attributes (the channel publish-app's ARS resolver reads)
         assert out["attributes"].get(key), f"{key} must be on attributes"
         # and NOT also on relationshipAttributes (the ATLAS-400-00-108 trigger)

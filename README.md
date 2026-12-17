@@ -9,7 +9,7 @@ Crawls Collections, Dashboards, Questions, and Question↔Dashboard relationship
 1. **Extract** — fetches collections, dashboards, questions (cards), and databases from Metabase's REST API into per-entity JSONL files under `raw/`.
 2. **Filter** — applies `include_collections` / `exclude_collections` to drop personal collections and anything outside the selection; cascades to dashboards and questions by collection id.
 3. **Detail-fetch** — per-id calls for each filtered dashboard (ordered cards), database (schemas/tables), and question (native SQL string).
-4. **Enrich** — joins the streams, stamps `metabaseQuery` / `metabaseSourceDatabaseName` / `metabaseSourceSchemaName` onto each question, and emits `BIProcess` records for pinned-card relationships.
+4. **Enrich** — joins the streams, stamps each question with its SQL (`metabaseQuery`) and its source database, schema and engine for the lineage records, and emits `BIProcess` records for pinned-card relationships.
 5. **Transform** — runs each record through a typed pyatlan asset mapper and writes the final Atlas JSON to `transformed/<TYPENAME>/result-0.json`.
 6. **Upload** — `self.upload(UploadInput(...))` ships the `transformed/` tree to object storage; the prefix is handed to the Automation Engine's publish node.
 7. **Lineage records** — writes one Keifu record per SQL-backed question (its SQL, dialect and default database/schema, targeting the question) to `lineage-input/`. The DAG's `qi` node (Keifu) resolves them after the asset publish and writes `Process` / `ColumnProcess` to `lineage-output/`, which `lineage-publish` publishes.

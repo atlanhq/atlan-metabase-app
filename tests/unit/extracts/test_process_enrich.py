@@ -10,9 +10,9 @@ Covers the enrichment functions called by ``process_metabaseprocess``:
 - safe_get
 
 Lineage gap-checks reflect the post-ARS architecture: this enrichment
-populates the QI-input keys (attributes.metabaseQuery,
-attributes.metabaseSourceDatabaseName, attributes.metabaseSourceSchemaName)
-but no longer produces Process / ColumnProcess locally.
+populates the question fields the Keifu lineage records read (metabase_query,
+metabase_database_name, metabase_schema_name, metabase_source_engine) but no
+longer produces Process / ColumnProcess locally.
 """
 
 from __future__ import annotations
@@ -291,9 +291,9 @@ class TestProcessAssets:
         dashboard_details,
         filtered_questions,
     ):
-        """The QI node needs metabaseQuery / metabaseSourceDatabaseName /
-        metabaseSourceSchemaName / metabaseSourceEngine populated on each
-        enriched question."""
+        """The Keifu lineage records need the SQL, its default
+        database/schema and the engine populated on each enriched
+        question."""
         _, questions, _ = process_assets(
             collections_map=collections_map,
             databases_map=databases_map,
