@@ -14,7 +14,7 @@ test_paths.py respectively.
 
 from __future__ import annotations
 
-import json
+import msgspec
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -232,7 +232,7 @@ class TestExtractTasks:
         assert written.exists()
         lines = written.read_text().splitlines()
         assert len(lines) == 2
-        assert json.loads(lines[0]) == records[0]
+        assert msgspec.json.decode(lines[0]) == records[0]
         # Nothing was tolerated, so there is no residual file to hand back.
         assert out.residual_file is None
 
@@ -270,7 +270,7 @@ class TestExtractTasks:
         assert out.output_file is not None
         raw = Path(out.output_file.local_path or "")
         assert residual.parents[1] == raw.parents[2]
-        record = json.loads(residual.read_text().splitlines()[0])
+        record = msgspec.json.decode(residual.read_text().splitlines()[0])
         assert record["category"] == "collections_fetch_failed"
         assert record["http_status"] == 500
 
@@ -324,24 +324,32 @@ class TestFilterDataTask:
             p.parent.mkdir(parents=True, exist_ok=True)
 
         cf.write_text(
-            json.dumps({"id": 1, "name": "kept"})
+            msgspec.json.encode({"id": 1, "name": "kept"}).decode()
             + "\n"
-            + json.dumps({"id": 2, "name": "skipped"})
+            + msgspec.json.encode({"id": 2, "name": "skipped"}).decode()
             + "\n"
         )
         df.write_text(
-            json.dumps({"id": 10, "collection_id": 1, "name": "kept-d"})
+            msgspec.json.encode(
+                {"id": 10, "collection_id": 1, "name": "kept-d"}
+            ).decode()
             + "\n"
-            + json.dumps({"id": 11, "collection_id": 2, "name": "skipped-d"})
+            + msgspec.json.encode(
+                {"id": 11, "collection_id": 2, "name": "skipped-d"}
+            ).decode()
             + "\n"
         )
         qf.write_text(
-            json.dumps({"id": 20, "collection_id": 1, "name": "kept-q"})
+            msgspec.json.encode(
+                {"id": 20, "collection_id": 1, "name": "kept-q"}
+            ).decode()
             + "\n"
-            + json.dumps({"id": 21, "collection_id": 2, "name": "skipped-q"})
+            + msgspec.json.encode(
+                {"id": 21, "collection_id": 2, "name": "skipped-q"}
+            ).decode()
             + "\n"
         )
-        dbf.write_text(json.dumps({"id": 100, "name": "db"}) + "\n")
+        dbf.write_text(msgspec.json.encode({"id": 100, "name": "db"}).decode() + "\n")
 
         app = MetabaseApp()
         input_obj = FilterInput(
@@ -382,7 +390,7 @@ def source_file(tmp_path):
     """A filtered-records source file for the *_detail tasks to read."""
     p = tmp_path / "raw" / "source_filtered" / "result-0.json"
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps({"id": 1, "name": "s1"}) + "\n")
+    p.write_text(msgspec.json.encode({"id": 1, "name": "s1"}).decode() + "\n")
     return FileReference(local_path=str(p))
 
 
@@ -410,7 +418,7 @@ class TestDetailFetchTasks:
         assert out.record_count == 1
         assert out.output_file is not None
         written = Path(out.output_file.local_path).read_text().splitlines()
-        assert json.loads(written[0]) == records[0]
+        assert msgspec.json.decode(written[0]) == records[0]
         # The filtered source file's single record was passed through.
         passed_records = mock_fetch.call_args[0][1]
         assert passed_records == [{"id": 1, "name": "s1"}]
@@ -429,7 +437,7 @@ class TestDetailFetchTasks:
         assert out.typename == "database_metadata"
         assert out.record_count == 1
         written = Path(out.output_file.local_path).read_text().splitlines()
-        assert json.loads(written[0]) == records[0]
+        assert msgspec.json.decode(written[0]) == records[0]
 
     @pytest.mark.asyncio
     async def test_fetch_question_queries_activity(
@@ -447,7 +455,7 @@ class TestDetailFetchTasks:
         assert out.typename == "question_queries"
         assert out.record_count == 1
         written = Path(out.output_file.local_path).read_text().splitlines()
-        assert json.loads(written[0]) == records[0]
+        assert msgspec.json.decode(written[0]) == records[0]
 
     @pytest.mark.asyncio
     async def test_extract_individual_dashboards_no_source_file(
@@ -489,17 +497,26 @@ def _seed_process_inputs(tmp_path):
     ):
         p.parent.mkdir(parents=True, exist_ok=True)
 
-    collections_f.write_text(json.dumps({"id": 1, "name": "Marketing"}) + "\n")
-    databases_f.write_text(json.dumps({"id": 5, "name": "warehouse"}) + "\n")
+    collections_f.write_text(
+        msgspec.json.encode({"id": 1, "name": "Marketing"}).decode() + "\n"
+    )
+    databases_f.write_text(
+        msgspec.json.encode({"id": 5, "name": "warehouse"}).decode() + "\n"
+    )
     queries_f.write_text(
-        json.dumps({"question_id": 20, "query": "SELECT 1", "params": []}) + "\n"
+        msgspec.json.encode(
+            {"question_id": 20, "query": "SELECT 1", "params": []}
+        ).decode()
+        + "\n"
     )
     dashboard_details_f.write_text(
-        json.dumps({"id": 10, "name": "d1", "collection_id": 1, "ordered_cards": []})
+        msgspec.json.encode(
+            {"id": 10, "name": "d1", "collection_id": 1, "ordered_cards": []}
+        ).decode()
         + "\n"
     )
     questions_f.write_text(
-        json.dumps(
+        msgspec.json.encode(
             {
                 "id": 20,
                 "name": "q1",
@@ -507,7 +524,7 @@ def _seed_process_inputs(tmp_path):
                 "database_id": 5,
                 "dataset_query": {"type": "query"},
             }
-        )
+        ).decode()
         + "\n"
     )
     return {
@@ -553,7 +570,7 @@ class TestProcessMetabaseProcessTask:
         # in transform_data's mapper, not here).
         assert out.collections_processed_file is not None
         assert out.collections_processed_file.local_path is not None
-        collections_out = json.loads(
+        collections_out = msgspec.json.decode(
             Path(out.collections_processed_file.local_path).read_text().splitlines()[0]
         )
         assert collections_out["name"] == "Marketing"
@@ -586,7 +603,7 @@ class TestProcessMetabaseProcessTask:
         assert out.total_records > 0
         assert out.dashboards_processed_file is not None
         assert out.dashboards_processed_file.local_path is not None
-        dashboards_out = json.loads(
+        dashboards_out = msgspec.json.decode(
             Path(out.dashboards_processed_file.local_path).read_text().splitlines()[0]
         )
         # sourceURL is still built with an empty host prefix — a
@@ -674,7 +691,9 @@ class TestTransformDataTask:
         processed_dir = tmp_path / "processed" / "collections"
         processed_dir.mkdir(parents=True)
         processed = processed_dir / "result-0.json"
-        processed.write_text(json.dumps({"id": 1, "name": "Marketing"}) + "\n")
+        processed.write_text(
+            msgspec.json.encode({"id": 1, "name": "Marketing"}).decode() + "\n"
+        )
         app = MetabaseApp()
         input_obj = TransformTaskInput(
             processed_file=FileReference(local_path=str(processed)),
@@ -697,7 +716,7 @@ class TestTransformDataTask:
         )
         assert out_file.exists()
         assert not str(out_file).startswith(str(tmp_path))
-        entity = json.loads(out_file.read_text().splitlines()[0])
+        entity = msgspec.json.decode(out_file.read_text().splitlines()[0])
         assert entity["typeName"] == "MetabaseCollection"
         assert (
             entity["attributes"]["qualifiedName"]
@@ -725,7 +744,9 @@ class TestTransformDataTask:
         """
         elsewhere = tmp_path / "materialised-by-interceptor" / "chunk.json"
         elsewhere.parent.mkdir(parents=True)
-        elsewhere.write_text(json.dumps({"id": 7, "name": "Finance"}) + "\n")
+        elsewhere.write_text(
+            msgspec.json.encode({"id": 7, "name": "Finance"}).decode() + "\n"
+        )
         app = MetabaseApp()
         out = await app.transform_data(
             TransformTaskInput(
@@ -738,7 +759,7 @@ class TestTransformDataTask:
         )
         assert out.record_count == 1
         assert out.output_file is not None
-        entity = json.loads(
+        entity = msgspec.json.decode(
             Path(out.output_file.local_path or "").read_text().splitlines()[0]
         )
         assert (
@@ -756,7 +777,9 @@ class TestTransformDataTask:
         there is no path for the task to derive.
         """
         processed = tmp_path / "widget.json"
-        processed.write_text(json.dumps({"id": 1, "name": "w1"}) + "\n")
+        processed.write_text(
+            msgspec.json.encode({"id": 1, "name": "w1"}).decode() + "\n"
+        )
         app = MetabaseApp()
         input_obj = TransformTaskInput(
             processed_file=FileReference(local_path=str(processed)),
@@ -849,7 +872,7 @@ class TestWriteTransformedRecords:
         assert count == 2
         lines = Path(out_file).read_text().splitlines()
         assert len(lines) == 2
-        assert json.loads(lines[0])["attributes"]["name"] == "c1"
+        assert msgspec.json.decode(lines[0])["attributes"]["name"] == "c1"
 
     def test_unknown_typename_writes_nothing(self, tmp_path):
         """An unmapped typename drops every record — file exists (opened for
