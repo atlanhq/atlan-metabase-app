@@ -5,11 +5,12 @@ applies-to: [app, contract]
 # Each question's Keifu record hands QueryIntelligence its SQL, scope and dialect
 
 Principle: The `qi` node in `contract/app.pkl` runs Keifu on the records in `lineage-input/`,
-one per SQL-backed question, built by `build_etl_record` in `app/lineage/keifu_records.py`. Each
-record carries the question's SQL, its default database and schema, and a dialect name
+one per question with SQL on a warehouse Atlan catalogues, built by `build_etl_record` in
+`app/lineage/keifu_records.py`. Each record carries the question's SQL, its default database and schema, and a dialect name
 QueryIntelligence knows, mapped from the Metabase engine through `METABASE_ATLAN_SOURCE_ENGINE_MAP`.
-A missing database or schema is left out rather than sent as an empty string, and a question with
-no SQL or no engine gets no record. QueryIntelligence reads nothing from the question asset.
+A missing database or schema is left out rather than sent as an empty string. A question with no
+SQL, no engine, or the `h2` engine (Metabase's sample database) gets no record.
+QueryIntelligence reads nothing from the question asset.
 Why: QueryIntelligence does not fail on a missing or unknown value. It falls back to a default
 parser, and a past release lost about half of all SQL lineage because every query was parsed as the
 wrong dialect.
