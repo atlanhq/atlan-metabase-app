@@ -6,8 +6,9 @@ applies-to: [app, contract]
 
 Principle: The `qi` node in `contract/app.pkl` runs Keifu on the records in `lineage-input/`,
 one per question with SQL on a warehouse Atlan catalogues, built by `build_etl_record` in
-`app/lineage/keifu_records.py`. Each record carries the question's SQL, its default database and schema, and a dialect name
-QueryIntelligence knows, mapped from the Metabase engine through `METABASE_ATLAN_SOURCE_ENGINE_MAP`.
+`app/lineage/keifu_records.py`. Each record carries the question's SQL, its default database
+and schema, and a dialect name QueryIntelligence knows, mapped from the Metabase engine through
+`METABASE_ATLAN_SOURCE_ENGINE_MAP`.
 A missing database or schema is left out rather than sent as an empty string. A question with no
 SQL, no engine, or the `h2` engine (Metabase's sample database) gets no record.
 QueryIntelligence reads nothing from the question asset.
