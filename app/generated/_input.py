@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-import orjson
+import msgspec
 from application_sdk.contracts.types import TreeSelection
 from application_sdk.credentials.ref import CredentialRef
 from application_sdk.observability.logger_adaptor import get_logger
@@ -36,8 +36,8 @@ class AppInputContract(ExtractionInput):
             if not stripped:
                 return {}
             try:
-                parsed = orjson.loads(stripped)
-            except orjson.JSONDecodeError:
+                parsed = msgspec.json.decode(stripped)
+            except msgspec.DecodeError:
                 logger.debug(
                     "Coercion input was not valid JSON; passing the raw "
                     "string through for downstream validation."
