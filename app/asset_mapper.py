@@ -19,7 +19,6 @@ from __future__ import annotations
 
 from typing import Any
 
-import msgspec
 from application_sdk.common.asset_serialization import entity_bytes
 from application_sdk.common.entity_envelope import EntityEnvelopePolicy, EnvelopeShape
 from pyatlan_v9.model.assets import (
@@ -194,13 +193,12 @@ def map_question(
     workflow_run_id: str,
     last_sync_run_at_ms: int,
     tenant_id: str,
-) -> tuple[MetabaseQuestion, dict[str, Any]]:
-    """Build a MetabaseQuestion plus its source-database extra attributes.
+) -> MetabaseQuestion:
+    """Build a MetabaseQuestion.
 
-    Returns ``(asset, extras)``. ``extras`` carries ``metabaseSourceDatabaseName``,
-    ``metabaseSourceSchemaName`` and ``metabaseSourceEngine``, which are not in the
-    pyatlan_v9 model, so the transform task injects them after
-    :func:`serialize_entity`.
+    The question's source database, schema and engine are not asset
+    attributes: they reach QueryIntelligence through the question's Keifu
+    record (:func:`app.lineage.keifu_records.build_etl_record`).
     """
 
     asset = MetabaseQuestion.creator(
@@ -263,14 +261,7 @@ def map_question(
         last_sync_run_at_ms=last_sync_run_at_ms,
         tenant_id=tenant_id,
     )
-    extras: dict[str, Any] = {}
-    if record.metabase_database_name is not None:
-        extras["metabaseSourceDatabaseName"] = record.metabase_database_name
-    if record.metabase_schema_name is not None:
-        extras["metabaseSourceSchemaName"] = record.metabase_schema_name
-    if record.metabase_source_engine:
-        extras["metabaseSourceEngine"] = record.metabase_source_engine
-    return asset, extras
+    return asset
 
 
 def map_bi_process(
@@ -333,24 +324,15 @@ def map_bi_process(
 ENTITY_ENVELOPE = EntityEnvelopePolicy(shape=EnvelopeShape.FLATTENED)
 
 
-def serialize_entity(
-    asset: Any, extra_attributes: dict[str, Any] | None = None
-) -> dict[str, Any]:
+def serialize_entity(asset: Any) -> bytes:
     """Encode a pyatlan_v9 asset to the Atlas wire shape the publish layer reads.
+
+    Returns one JSON document as bytes, written to the transformed JSONL as is.
 
     Serialization itself is :func:`entity_bytes` under :data:`ENTITY_ENVELOPE`,
     which owns the dispatch (raising ``UnserializableMapperResultError`` on a
     shape it does not recognise) and strips pyatlan's placeholder ``guid``. No
     ``connection_name`` / ``last_sync``: :func:`_apply_sync_metadata` already
     stamps both on every asset.
-
-    ``extra_attributes`` are Atlan custom attributes pyatlan_v9 does not model
-    (see :func:`map_question`); they have no field on the asset, so they are
-    merged into ``attributes`` after serialization.
     """
-    entity: dict[str, Any] = msgspec.json.decode(
-        entity_bytes(asset, entity_type=asset.type_name, envelope=ENTITY_ENVELOPE)
-    )
-    if extra_attributes:
-        entity.setdefault("attributes", {}).update(extra_attributes)
-    return entity
+    return entity_bytes(asset, entity_type=asset.type_name, envelope=ENTITY_ENVELOPE)

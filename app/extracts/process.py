@@ -383,11 +383,10 @@ def process_assets(
 
         question["collection"] = collections_map[collection_id]
         question["query"] = query_object
-        # Flatten the SQL + catalog/schema fields onto the question so the
-        # transformer YAML can expose them as ``attributes.metabaseQuery`` /
-        # ``attributes.metabaseSourceDatabaseName`` /
-        # ``attributes.metabaseSourceSchemaName``; the Keifu lineage records
-        # use them as the SQL and its default database/schema.
+        # Flatten the SQL + catalog/schema fields onto the question. The
+        # mapper publishes the SQL as ``attributes.metabaseQuery``; the Keifu
+        # lineage records use all three as the SQL and its default
+        # database/schema.
         question["metabase_query"] = (
             query_object.get("query", "") if query_object else ""
         )
@@ -398,8 +397,8 @@ def process_assets(
         question["metabase_schema_name"] = (
             query_object.get("default_schema_name") or "" if query_object else ""
         )
-        # Flat engine field: ``metabaseSourceEngine`` on the asset, and the
-        # dialect/connector of the question's Keifu record.
+        # Flat engine field: the dialect/connector of the question's Keifu
+        # record.
         question["metabase_source_engine"] = (
             atlan_compatible_engine if query_object else ""
         )

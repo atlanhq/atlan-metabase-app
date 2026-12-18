@@ -104,7 +104,7 @@ def _copy_file(src: str, dst: str) -> None:
 
 def _map_one_record(
     typename: str, raw: dict[str, Any], ctx: dict[str, Any]
-) -> dict[str, Any] | None:
+) -> bytes | None:
     """Dispatch a raw record through the right typed mapper and serialize it.
 
     Returns ``None`` only when ``typename`` is unrecognized — callers log
@@ -116,8 +116,7 @@ def _map_one_record(
     if typename == "METABASEDASHBOARD":
         return serialize_entity(map_dashboard(DashboardRecord.from_dict(raw), **ctx))
     if typename == "METABASEQUESTION":
-        asset, extras = map_question(QuestionRecord.from_dict(raw), **ctx)
-        return serialize_entity(asset, extras)
+        return serialize_entity(map_question(QuestionRecord.from_dict(raw), **ctx))
     if typename == "BIPROCESS":
         return serialize_entity(
             map_bi_process(BIProcessLineageRecord.from_dict(raw), **ctx)
@@ -139,10 +138,10 @@ def _write_transformed_records(
     count = 0
     with open(out_file, "wb") as fh:
         for raw in records:
-            entity = _map_one_record(typename, raw, ctx)
-            if entity is None:
+            line = _map_one_record(typename, raw, ctx)
+            if line is None:
                 continue
-            fh.write(msgspec.json.encode(entity) + b"\n")
+            fh.write(line + b"\n")
             count += 1
     return count
 

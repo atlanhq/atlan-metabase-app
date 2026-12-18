@@ -818,6 +818,7 @@ class TestMapOneRecordDispatch:
             "METABASECOLLECTION", {"id": 1, "name": "Marketing"}, _MAP_CTX
         )
         assert out is not None
+        out = msgspec.json.decode(out)
         assert out["typeName"] == "MetabaseCollection"
         assert out["attributes"]["name"] == "Marketing"
 
@@ -826,6 +827,7 @@ class TestMapOneRecordDispatch:
             "METABASEDASHBOARD", {"id": 2, "name": "Sales Dash"}, _MAP_CTX
         )
         assert out is not None
+        out = msgspec.json.decode(out)
         assert out["typeName"] == "MetabaseDashboard"
         assert out["attributes"]["name"] == "Sales Dash"
 
@@ -834,6 +836,7 @@ class TestMapOneRecordDispatch:
             "METABASEQUESTION", {"id": 3, "name": "Top Customers"}, _MAP_CTX
         )
         assert out is not None
+        out = msgspec.json.decode(out)
         assert out["typeName"] == "MetabaseQuestion"
         assert out["attributes"]["name"] == "Top Customers"
 
@@ -854,6 +857,7 @@ class TestMapOneRecordDispatch:
             _MAP_CTX,
         )
         assert out is not None
+        out = msgspec.json.decode(out)
         assert out["typeName"] == "BIProcess"
 
     def test_unknown_typename_returns_none(self):
