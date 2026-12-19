@@ -20,7 +20,7 @@ import shutil
 import time
 from typing import Any
 
-import orjson
+import msgspec
 from application_sdk.app import App, entrypoint, task
 from application_sdk.contracts.base import OutputStatus
 from application_sdk.contracts.storage import DeclaredFile, UploadInput, UploadRefsInput
@@ -164,7 +164,7 @@ def _write_lineage_input(
             )
             if record is None:
                 continue
-            fh.write(orjson.dumps(record) + b"\n")
+            fh.write(msgspec.json.encode(record) + b"\n")
             count += 1
     return count
 

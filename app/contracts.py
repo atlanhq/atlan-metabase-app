@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-import orjson
+import msgspec
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import ConnectionRef, FileReference, MaxItems
 from application_sdk.credentials import CredentialMap, InlineCredentials
@@ -60,8 +60,8 @@ def _coerce_collection_filter(value: Any) -> Any:
             )
             return {}
         try:
-            parsed = orjson.loads(stripped)
-        except orjson.JSONDecodeError:
+            parsed = msgspec.json.decode(stripped)
+        except msgspec.DecodeError:
             _logger.warning(
                 "Collection filter %r is not valid JSON; passing through as-is",
                 value,

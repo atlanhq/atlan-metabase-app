@@ -40,7 +40,7 @@ import os
 os.environ.setdefault("ATLAN_APPLICATION_NAME", "metabase")
 os.environ.setdefault("ATLAN_DEPLOYMENT_NAME", "ci")
 
-import json  # noqa: E402
+import msgspec  # noqa: E402
 import time  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
 from typing import Any  # noqa: E402
@@ -91,7 +91,7 @@ CREDENTIAL_NAME = "metabase-basic-cred"
 def integration_secrets(metabase_credentials: dict[str, Any]) -> dict[str, str]:
     """Seed ``MockSecretStore`` with the testcontainer's basic credential."""
     return {
-        CREDENTIAL_NAME: json.dumps(
+        CREDENTIAL_NAME: msgspec.json.encode(
             {
                 "host": str(metabase_credentials["host"]),
                 "port": str(metabase_credentials["port"]),
@@ -99,7 +99,7 @@ def integration_secrets(metabase_credentials: dict[str, Any]) -> dict[str, str]:
                 "password": str(metabase_credentials["password"]),
                 "authType": "basic",
             }
-        )
+        ).decode()
     }
 
 

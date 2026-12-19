@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any
 
-import orjson
+import msgspec
 from application_sdk.observability.logger_adaptor import get_logger
 
 logger = get_logger(__name__)
@@ -55,7 +55,7 @@ def serialize_complex_columns(record: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for key, value in record.items():
         if isinstance(value, (dict, list)):
-            result[key] = orjson.dumps(value).decode("utf-8")
+            result[key] = msgspec.json.encode(value).decode("utf-8")
         else:
             result[key] = value
     return result
@@ -71,7 +71,7 @@ def write_jsonl(local_path: str, records: list[dict[str, Any]]) -> None:
     os.makedirs(os.path.dirname(local_path), exist_ok=True)
     with open(local_path, "wb") as fh:
         for record in records:
-            fh.write(orjson.dumps(record) + b"\n")
+            fh.write(msgspec.json.encode(record) + b"\n")
 
 
 def iter_jsonl(local_path: str | None) -> Iterator[dict[str, Any]]:
@@ -90,8 +90,8 @@ def iter_jsonl(local_path: str | None) -> Iterator[dict[str, Any]]:
             if not line:
                 continue
             try:
-                yield orjson.loads(line)
-            except orjson.JSONDecodeError:
+                yield msgspec.json.decode(line)
+            except (msgspec.DecodeError, UnicodeDecodeError):
                 logger.warning(
                     "Skipping unparseable JSONL line in %s", local_path, exc_info=True
                 )

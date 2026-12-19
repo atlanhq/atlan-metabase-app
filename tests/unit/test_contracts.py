@@ -11,7 +11,7 @@ tests can exercise the wire shape the validator is designed to handle.
 
 from __future__ import annotations
 
-import json
+import msgspec
 import re
 from pathlib import Path
 from typing import Any
@@ -141,7 +141,7 @@ class TestLineageDag:
     @pytest.fixture
     def dag(self) -> dict:
         manifest = Path(__file__).parents[2] / "app" / "generated" / "manifest.json"
-        return json.loads(manifest.read_text())["dag"]
+        return msgspec.json.decode(manifest.read_text())["dag"]
 
     def test_keifu_runs_after_publish_and_feeds_lineage_publish(self, dag) -> None:
         qi = dag["qi"]["inputs"]
@@ -155,6 +155,8 @@ class TestLineageDag:
         assert set(dag) == {"extract", "publish", "qi", "lineage-publish"}
 
     def test_every_extract_output_the_dag_reads_exists(self, dag) -> None:
-        paths = re.findall(r"\$\.extract\.outputs\.(\w+)", json.dumps(dag))
+        paths = re.findall(
+            r"\$\.extract\.outputs\.(\w+)", msgspec.json.encode(dag).decode()
+        )
         assert paths
         assert set(paths) <= set(MetabaseOutput.model_fields)

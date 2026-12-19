@@ -14,7 +14,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-import orjson
+import msgspec
 from application_sdk.errors import AppError, AuthError, InvalidInputError
 from application_sdk.errors.base import sanitize_cause_repr
 from application_sdk.handler import Handler
@@ -388,8 +388,8 @@ class MetabaseHandler(Handler):
                 return value
             if isinstance(value, str):
                 try:
-                    parsed = orjson.loads(value)
-                except orjson.JSONDecodeError:
+                    parsed = msgspec.json.decode(value)
+                except msgspec.DecodeError:
                     logger.warning(
                         "Collection filter %r is not valid JSON; treating as empty",
                         value,

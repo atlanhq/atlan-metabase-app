@@ -31,7 +31,7 @@ Crawls Collections, Dashboards, Questions, and Question↔Dashboard relationship
 Input is defined in [`contract/app.pkl`](contract/app.pkl) and code-generated into [`app/generated/_input.py`](app/generated/_input.py). To regenerate after editing the pkl:
 
 ```
-pkl eval -m . --project-dir contract contract/app.pkl
+uv run poe generate
 ```
 
 ### Credential channels
@@ -151,7 +151,7 @@ uv run python -m pytest tests/unit -q
 ### Regenerate contract artifacts
 
 ```bash
-pkl eval -m . --project-dir contract contract/app.pkl
+uv run poe generate
 ```
 
 Regenerates `atlan.yaml`, `app/generated/_input.py`, `app/generated/manifest.json`, and the workflow + credential configmap JSONs from `contract/app.pkl`. Commit the outputs.

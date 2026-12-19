@@ -6,7 +6,7 @@ atlan-query-intelligence-app 06c96b9d (PR #894).
 
 from __future__ import annotations
 
-import json
+import msgspec
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,7 @@ from app.extracts.process import METABASE_ATLAN_SOURCE_ENGINE_MAP
 from app.lineage.keifu_records import build_etl_record
 
 CONN = "default/metabase/1700000000"
-SCHEMA = json.loads(
+SCHEMA = msgspec.json.decode(
     (
         Path(__file__).parent / "fixtures" / "keifu-input-contract-etl.schema.json"
     ).read_text()

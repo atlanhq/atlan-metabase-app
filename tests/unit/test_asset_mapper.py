@@ -15,7 +15,7 @@ Guards the contract every published Metabase entity carries:
 
 from __future__ import annotations
 
-import json
+import msgspec
 from typing import Any
 
 import pytest
@@ -49,7 +49,7 @@ CTX: dict[str, Any] = dict(
 
 def _entity(asset: Any) -> dict[str, Any]:
     """Decode the bytes :func:`serialize_entity` writes to the transformed JSONL."""
-    return json.loads(serialize_entity(asset))
+    return msgspec.json.decode(serialize_entity(asset))
 
 
 # ---------------------------------------------------------------------------

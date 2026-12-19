@@ -3,7 +3,7 @@
 import os
 from unittest.mock import AsyncMock, MagicMock
 
-import orjson
+import msgspec
 import pytest
 
 from app.client import MetabaseApiClient
@@ -15,7 +15,7 @@ def _read_residual_failures(output_path):
     if not os.path.isfile(path):
         return []
     with open(path, "rb") as fh:
-        return [orjson.loads(line) for line in fh if line.strip()]
+        return [msgspec.json.decode(line) for line in fh if line.strip()]
 
 
 class TestFetchCollectionsSummaries:

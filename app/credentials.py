@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
-import orjson
+import msgspec
 from application_sdk.credentials.types import BasicCredential
 from application_sdk.handler.contracts import HandlerCredential
 from application_sdk.observability.logger_adaptor import get_logger
@@ -103,8 +103,8 @@ def parse_metabase_credentials(
     extra = raw.get("extra") or {}
     if isinstance(extra, str):
         try:
-            extra = orjson.loads(extra) or {}
-        except orjson.JSONDecodeError:
+            extra = msgspec.json.decode(extra) or {}
+        except msgspec.DecodeError:
             # DEBUG, not WARNING: this is recovery, not a preflight failure —
             # the malformed block is ignored and parsing continues. A WARNING
             # from inside a preflight-reachable path is invisible under the

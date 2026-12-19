@@ -23,7 +23,7 @@ Run tests with: uv run pytest tests/integration/ -v
 
 from __future__ import annotations
 
-import json
+import msgspec
 import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -76,7 +76,9 @@ def _read_transformed_jsonl(
     f = _transformed_file(store_root, result, typename)
     if not f.exists():
         return []
-    return [json.loads(line) for line in f.read_text().splitlines() if line.strip()]
+    return [
+        msgspec.json.decode(line) for line in f.read_text().splitlines() if line.strip()
+    ]
 
 
 class TestMetabaseExtraction:

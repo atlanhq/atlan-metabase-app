@@ -1,6 +1,6 @@
 """Unit tests for app.utils utility helpers."""
 
-import json
+import msgspec
 
 from app.utils import serialize_complex_columns, strip_html_tags, to_epoch_ms
 
@@ -137,7 +137,7 @@ class TestSerializeComplexColumns:
         record = {"dataset_query": {"type": "native", "query": "SELECT 1"}}
         result = serialize_complex_columns(record)
         assert isinstance(result["dataset_query"], str)
-        assert json.loads(result["dataset_query"]) == {
+        assert msgspec.json.decode(result["dataset_query"]) == {
             "type": "native",
             "query": "SELECT 1",
         }
@@ -146,7 +146,7 @@ class TestSerializeComplexColumns:
         record = {"result_metadata": [{"name": "col1"}, {"name": "col2"}]}
         result = serialize_complex_columns(record)
         assert isinstance(result["result_metadata"], str)
-        assert json.loads(result["result_metadata"]) == [
+        assert msgspec.json.decode(result["result_metadata"]) == [
             {"name": "col1"},
             {"name": "col2"},
         ]
