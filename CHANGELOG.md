@@ -1,5 +1,29 @@
 # Changelog
 
+## v2.5.1 (December 23, 2026)
+
+Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.5.0...v2.5.1
+
+### Refactoring
+
+- drop unused metabaseSource* question attributes, write entity_bytes directly (#967) (by @cmgrote in [35016bb](https://github.com/atlanhq/atlan-metabase-app/commit/35016bb))
+- migrate to msgspec.json [FND-6482] (#962) (by @vaibhavatlan in [940fb48](https://github.com/atlanhq/atlan-metabase-app/commit/940fb48))
+
+### Documentation
+
+- RP05 describes the Keifu record inputs, not question attributes (#966) (by @cmgrote in [0a6e590](https://github.com/atlanhq/atlan-metabase-app/commit/0a6e590))
+
+### Chores
+
+- lock file maintenance (#964) (by @atlan-app-fleet[bot] in [998145b](https://github.com/atlanhq/atlan-metabase-app/commit/998145b))
+- update atlan framework dependencies (#968) (by @atlan-app-fleet[bot] in [a9f9cf0](https://github.com/atlanhq/atlan-metabase-app/commit/a9f9cf0))
+- lock file maintenance (#969) (by @atlan-app-fleet[bot] in [db4ca68](https://github.com/atlanhq/atlan-metabase-app/commit/db4ca68))
+- lock file maintenance (#970) (by @atlan-app-fleet[bot] in [3f4f913](https://github.com/atlanhq/atlan-metabase-app/commit/3f4f913))
+- update atlan framework dependencies (#971) (by @atlan-app-fleet[bot] in [f18c340](https://github.com/atlanhq/atlan-metabase-app/commit/f18c340))
+- update dependency atlan-application-sdk-conformance to v0.69.0 (#972) (by @atlan-app-fleet[bot] in [d4870bd](https://github.com/atlanhq/atlan-metabase-app/commit/d4870bd))
+- lock file maintenance (#973) (by @atlan-app-fleet[bot] in [8142b7a](https://github.com/atlanhq/atlan-metabase-app/commit/8142b7a))
+
+
 ## v2.5.0 (December 16, 2026)
 
 Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.4.11...v2.5.0
