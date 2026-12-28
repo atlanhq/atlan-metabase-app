@@ -128,7 +128,7 @@
           "grid": 8,
           "connectorConfigName": "atlan-connectors-metabase",
           "credential": "credential-guid",
-          "description": "Metabase collections to include in the crawl. Empty selection = include all non-personal collections."
+          "description": "Metabase collections to include in the crawl. Empty selection = include all non-personal collections. Sub-collections are not included automatically: select each sub-collection you want crawled."
         },
         "additionalProperties": {
           "type": "array"
@@ -146,7 +146,7 @@
           "grid": 8,
           "connectorConfigName": "atlan-connectors-metabase",
           "credential": "credential-guid",
-          "description": "Metabase collections to skip during the crawl."
+          "description": "Metabase collections to skip during the crawl. Sub-collections are not excluded automatically: select each sub-collection you want skipped."
         },
         "additionalProperties": {
           "type": "array"

@@ -457,13 +457,13 @@ uiConfig {
         ["include-collections"] = new Widgets.APITree {
           treeSelection = true
           title = "Include collections"
-          desc = "Metabase collections to include in the crawl. Empty selection = include all non-personal collections."
+          desc = "Metabase collections to include in the crawl. Empty selection = include all non-personal collections. Sub-collections are not included automatically: select each sub-collection you want crawled."
           credentialType = "atlan-connectors-metabase"
         }
         ["exclude-collections"] = new Widgets.APITree {
           treeSelection = true
           title = "Exclude collections"
-          desc = "Metabase collections to skip during the crawl."
+          desc = "Metabase collections to skip during the crawl. Sub-collections are not excluded automatically: select each sub-collection you want skipped."
           credentialType = "atlan-connectors-metabase"
         }
         ["preflight-check"] = new Widgets.SageV2 {
