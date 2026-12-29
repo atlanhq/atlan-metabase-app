@@ -1,7 +1,15 @@
 # Generated from contract/app.pkl via contract-toolkit. DO NOT EDIT.
 # Regenerate with: pkl eval -m . contract/app.pkl
 from application_sdk.testing.e2e.credential import CredentialBody
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class MetabaseCredentialBodyExtra(BaseModel):
+    model_config = ConfigDict(
+        frozen=True, populate_by_name=True, serialize_by_alias=True
+    )
+
+    api_key: str = Field(default="", alias="api_key")
 
 
 class MetabaseCredentialBody(CredentialBody):
@@ -11,7 +19,9 @@ class MetabaseCredentialBody(CredentialBody):
     port: int = Field(default=443, alias="port")
     username: str = Field(default="", alias="username")
     password: str = Field(default="", alias="password")
-    api_key: str = Field(default="", alias="api_key")
+    extra: MetabaseCredentialBodyExtra = Field(
+        default_factory=MetabaseCredentialBodyExtra, alias="extra"
+    )
 
 
 class MetabaseAgentCredentialBody(CredentialBody):

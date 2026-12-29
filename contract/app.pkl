@@ -339,7 +339,7 @@ credentialAuthOptions {
   }
   ["api_key"] = new AuthOption {
     label = "API Key"
-    fields {
+    extraFields {
       new FieldSpec {
         name = "api_key"
         displayName = "API Key"
@@ -398,7 +398,7 @@ local agentConfig: Listing = new {
         }
         ["api_key"] = new Mapping {
           ["properties"] = new Mapping {
-            ["api_key"] = new Mapping {
+            ["extra.api_key"] = new Mapping {
               ["default"] = ""
               ["ui"] = new Mapping {
                 ["widget"] = ""
