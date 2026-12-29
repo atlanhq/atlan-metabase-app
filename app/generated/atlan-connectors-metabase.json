@@ -116,27 +116,16 @@
           "nestedValue": false
         },
         "properties": {
-          "extra": {
-            "type": "object",
+          "password": {
+            "type": "string",
+            "required": true,
             "ui": {
-              "widget": "nested",
-              "label": "",
-              "header": "Advanced",
-              "hidden": false
-            },
-            "properties": {
-              "api_key": {
-                "type": "string",
-                "required": true,
-                "ui": {
-                  "widget": "password",
-                  "label": "API Key",
-                  "hidden": false,
-                  "help": "A Metabase API key. The connector reads with the permissions of the key's group.",
-                  "placeholder": "Metabase API key",
-                  "grid": 8
-                }
-              }
+              "widget": "password",
+              "label": "API Key",
+              "hidden": false,
+              "help": "A Metabase API key. The connector reads with the permissions of the key's group.",
+              "placeholder": "Metabase API key",
+              "grid": 8
             }
           }
         }

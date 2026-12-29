@@ -308,3 +308,51 @@ class TestApiKeyCredential:
         ]
         with pytest.raises(MetabaseApiKeyMissingError):
             parse_metabase_credentials(raw)
+
+
+class TestApiKeyFromPasswordField:
+    """The credential form delivers the API key as ``password``."""
+
+    KEY = "mb_synthetic_key_k2_41d8e0"
+
+    def test_handler_credential_list_password_is_the_api_key(self):
+        raw = [
+            HandlerCredential(key="host", value="https://h"),
+            HandlerCredential(key="port", value="443"),
+            HandlerCredential(key="authType", value="api_key"),
+            HandlerCredential(key="password", value=self.KEY),
+        ]
+        cred = parse_metabase_credentials(raw)
+        assert cred.credential_type == "api_key"
+        assert cred.api_key == self.KEY
+        assert cred.password == ""
+        assert cred.username == ""
+
+    def test_dict_password_is_the_api_key(self):
+        cred = parse_metabase_credentials(
+            {
+                "host": "https://h",
+                "port": 443,
+                "authType": "api_key",
+                "password": self.KEY,
+                "extra": {},
+            }
+        )
+        assert cred.credential_type == "api_key"
+        assert cred.api_key == self.KEY
+        assert cred.password == ""
+
+    @pytest.mark.parametrize("password", [None, "", "   "])
+    def test_api_key_mode_with_empty_password_and_no_key_raises(self, password):
+        raw = {"host": "h", "authType": "api_key", "password": password, "extra": {}}
+        with pytest.raises(MetabaseApiKeyMissingError):
+            parse_metabase_credentials(raw)
+
+    def test_basic_mode_keeps_username_and_password(self):
+        cred = parse_metabase_credentials(
+            {"host": "h", "authType": "basic", "username": "u", "password": "p"}
+        )
+        assert cred.credential_type == "basic"
+        assert cred.username == "u"
+        assert cred.password == "p"
+        assert cred.api_key == ""

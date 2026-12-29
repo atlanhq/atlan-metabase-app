@@ -339,9 +339,9 @@ credentialAuthOptions {
   }
   ["api_key"] = new AuthOption {
     label = "API Key"
-    extraFields {
+    fields {
       new FieldSpec {
-        name = "api_key"
+        name = "password"
         displayName = "API Key"
         placeholder = "Metabase API key"
         helpText = "A Metabase API key. The connector reads with the permissions of the key's group."
@@ -398,7 +398,7 @@ local agentConfig: Listing = new {
         }
         ["api_key"] = new Mapping {
           ["properties"] = new Mapping {
-            ["extra.api_key"] = new Mapping {
+            ["password"] = new Mapping {
               ["default"] = ""
               ["ui"] = new Mapping {
                 ["widget"] = ""

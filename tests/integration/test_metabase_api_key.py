@@ -66,7 +66,7 @@ def _api_key_credentials(
         HandlerCredential(key="host", value=str(metabase_credentials["host"])),
         HandlerCredential(key="port", value=str(metabase_credentials["port"])),
         HandlerCredential(key="authType", value="api_key"),
-        HandlerCredential(key="extra.api_key", value=api_key),
+        HandlerCredential(key="password", value=api_key),
     ]
 
 

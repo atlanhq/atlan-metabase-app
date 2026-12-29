@@ -100,7 +100,7 @@
                   },
                   "api_key": {
                     "properties": {
-                      "extra.api_key": {
+                      "password": {
                         "default": "",
                         "ui": {
                           "widget": "",

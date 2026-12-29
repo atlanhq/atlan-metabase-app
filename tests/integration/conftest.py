@@ -148,7 +148,7 @@ def integration_secrets(
                 "host": host,
                 "port": port,
                 "authType": "api_key",
-                "api_key": metabase_api_key,
+                "password": metabase_api_key,
             }
         ).decode(),
     }
