@@ -59,16 +59,18 @@
       "auth-type": {
         "type": "string",
         "enum": [
-          "basic"
+          "basic",
+          "api_key"
         ],
         "default": "basic",
         "required": true,
         "enumNames": [
-          "Basic"
+          "Basic",
+          "API Key"
         ],
         "ui": {
           "widget": "radio",
-          "hidden": true,
+          "hidden": false,
           "label": "Authentication"
         }
       },
@@ -104,6 +106,29 @@
             }
           }
         }
+      },
+      "api_key": {
+        "type": "object",
+        "ui": {
+          "widget": "nested",
+          "label": "",
+          "hidden": true,
+          "nestedValue": false
+        },
+        "properties": {
+          "api_key": {
+            "type": "string",
+            "required": true,
+            "ui": {
+              "widget": "password",
+              "label": "API Key",
+              "hidden": false,
+              "help": "A Metabase API key. The connector reads with the permissions of the key's group.",
+              "placeholder": "Metabase API key",
+              "grid": 8
+            }
+          }
+        }
       }
     },
     "anyOf": [
@@ -115,6 +140,16 @@
         },
         "required": [
           "basic"
+        ]
+      },
+      {
+        "properties": {
+          "auth-type": {
+            "const": "api_key"
+          }
+        },
+        "required": [
+          "api_key"
         ]
       }
     ]

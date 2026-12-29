@@ -129,3 +129,75 @@ class MetabaseNativeQueryPermissionError(AppPermissionDeniedError):
     code: ClassVar[str] = "PERMISSION_METABASE_NATIVE_QUERY"
 
     missing_databases: list[str] | None = None
+
+
+@dataclass(kw_only=True)
+class MetabaseDatabaseAccessError(AppPermissionDeniedError):
+    """Metabase rejected the database listing with 403 during preflight.
+
+    The native-query tier reads ``/api/database`` to check each database's
+    native-query grant; a 403 there means the connector's user or API-key
+    group may not see the databases at all. That is the customer's to fix, so
+    this inherits ``AppPermissionDeniedError``'s PERMISSION category / USER
+    audience.
+    """
+
+    message: str = "Metabase denied access to the database listing."
+    suggested_action: str | None = (
+        "Grant the connector's user or API-key group data access to the "
+        "databases in Metabase, then re-run preflight."
+    )
+    code: ClassVar[str] = "PERMISSION_METABASE_DATABASE"
+
+
+@dataclass(kw_only=True)
+class MetabaseDashboardAccessError(AppPermissionDeniedError):
+    """Metabase rejected the dashboard listing with 403 during preflight."""
+
+    message: str = "Metabase denied access to the dashboard listing."
+    suggested_action: str | None = (
+        "Grant the connector's user or API-key group view access to the "
+        "collections holding the dashboards in Metabase, then re-run preflight."
+    )
+    code: ClassVar[str] = "PERMISSION_METABASE_DASHBOARD"
+
+
+@dataclass(kw_only=True)
+class MetabaseApiKeyAuthError(AuthError):
+    """Metabase rejected the API key (``401`` on the ``/api/user/current`` probe).
+
+    The message never carries the key; the HTTP status rides in
+    ``failure_reason``.
+    """
+
+    message: str = "Metabase rejected the API key."
+    suggested_action: str | None = (
+        "Verify the Metabase API key is correct and has not been revoked, "
+        "then re-run preflight."
+    )
+    code: ClassVar[str] = "AUTH_METABASE_API_KEY"
+
+
+@dataclass(kw_only=True)
+class MetabaseApiKeyPermissionError(AppPermissionDeniedError):
+    """Metabase accepted the API key but its group may not call the API (``403``)."""
+
+    message: str = "Metabase denied the API key access to the API."
+    suggested_action: str | None = (
+        "Assign the API key to a Metabase group with access to the API, "
+        "then re-run preflight."
+    )
+    code: ClassVar[str] = "PERMISSION_METABASE_API_KEY"
+
+
+@dataclass(kw_only=True)
+class MetabaseApiKeyMissingError(InvalidInputError):
+    """The credential selects API-key mode but carries no key."""
+
+    message: str = (
+        "The Metabase credential uses API-key authentication but has no API key."
+    )
+    suggested_action: str | None = (
+        "Enter the Metabase API key in the credential, then re-run preflight."
+    )
+    code: ClassVar[str] = "INVALID_INPUT_METABASE_API_KEY"

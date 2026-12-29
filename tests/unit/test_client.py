@@ -3,13 +3,31 @@
 # Update test fixtures to construct the typed credential where appropriate.
 """Unit tests for app.client.MetabaseApiClient."""
 
+import io
+from collections.abc import Iterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from application_sdk.clients.base import BaseClient
+from application_sdk.clients.http_errors import HttpClientSourceUnavailableError
+from application_sdk.errors import (
+    AppPermissionDeniedError,
+    AuthError,
+    SourceUnavailableError,
+)
+
+# Loguru's logger, where the app's ``get_logger`` output lands (see
+# tests/unit/test_preflight_conformance.py for why ``caplog`` would be vacuous).
+from application_sdk.observability import logger_adaptor
 
 from app.client import MetabaseApiClient
-from app.errors import MetabaseSessionAuthError
+from app.credentials import MetabaseCredential, parse_metabase_credentials
+from app.errors import (
+    MetabaseApiKeyAuthError,
+    MetabaseApiKeyPermissionError,
+    MetabaseSessionAuthError,
+)
 
 
 class TestMetabaseApiClient:
@@ -251,3 +269,233 @@ class TestMetabaseApiClient:
         await c.load(credentials={"host": "https://mb.example.com"})
 
         mock_auth.assert_called_once()
+
+
+# =============================================================================
+# API-key credential mode
+# =============================================================================
+
+# Synthetic only, never a real key. Distinctive so a leak into a message or a
+# log line is unambiguous.
+API_KEY = "mb_synthetic_key_k1_7f3a9c"
+HOST = "http://metabase.invalid"
+PORT = 3000
+
+
+def _api_key_credential(api_key: str = API_KEY) -> MetabaseCredential:
+    return MetabaseCredential(host=HOST, port=PORT, api_key=api_key)
+
+
+@pytest.fixture
+def session_posts(monkeypatch) -> list[dict]:
+    """Record every POST the client makes (the session login is the only one).
+
+    Answers like a working Metabase would, so a client that wrongly logs in
+    still loads and the test fails on what it recorded, not on a crash.
+    """
+    posts: list[dict] = []
+
+    async def _post(self, url, **kwargs):
+        posts.append({"url": url, **kwargs})
+        return httpx.Response(200, json={"id": "sess-1"})
+
+    monkeypatch.setattr(MetabaseApiClient, "execute_http_post_request", _post)
+    return posts
+
+
+def _record_gets(monkeypatch, response: httpx.Response | Exception) -> list[dict]:
+    """Replace the GET helper at the network boundary with a recorder."""
+    gets: list[dict] = []
+
+    async def _get(self, url, **kwargs):
+        gets.append({"url": url, **kwargs})
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(MetabaseApiClient, "execute_http_get_request", _get)
+    return gets
+
+
+@pytest.fixture
+def captured_logs() -> Iterator[io.StringIO]:
+    """Everything the app logged, at DEBUG, for the duration of one test."""
+    buffer = io.StringIO()
+    sink = logger_adaptor.logger.add(buffer, level="DEBUG", format="{message}")
+    try:
+        yield buffer
+    finally:
+        logger_adaptor.logger.remove(sink)
+
+
+class TestApiKeyMode:
+    """``MetabaseApiClient`` built from a credential that carries an API key."""
+
+    async def test_api_key_client_sends_x_api_key_and_never_logs_in(
+        self, session_posts
+    ):
+        client = MetabaseApiClient()
+        await client.load(credential=_api_key_credential(api_key="k1"))
+
+        assert session_posts == []
+        assert client.http_headers["X-API-Key"] == "k1"
+        assert "X-Metabase-Session" not in client.http_headers
+        assert client.session_token is None
+
+    async def test_api_key_probe_request_carries_the_key_header_on_the_wire(
+        self, session_posts
+    ):
+        seen: list[httpx.Request] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, json={"id": 1, "email": "svc@example.com"})
+
+        client = MetabaseApiClient()
+        await client.load(credential=_api_key_credential())
+        client.http_retry_transport = httpx.MockTransport(_handler)
+        try:
+            assert await client.test_connection() is True
+        finally:
+            await client.close()
+
+        assert session_posts == []
+        assert [r.method for r in seen] == ["GET"]
+        assert seen[0].url.path == "/api/user/current"
+        assert seen[0].headers["X-API-Key"] == API_KEY
+        assert "X-Metabase-Session" not in seen[0].headers
+
+    async def test_api_key_probe_uses_the_timeout_load_was_given(
+        self, monkeypatch, session_posts
+    ):
+        gets = _record_gets(monkeypatch, httpx.Response(200, json={"id": 1}))
+
+        client = MetabaseApiClient()
+        await client.load(credential=_api_key_credential(), timeout=7)
+        assert await client.test_connection() is True
+
+        assert len(gets) == 1
+        assert gets[0]["url"] == f"{HOST}:{PORT}/api/user/current"
+        assert gets[0]["timeout"] == 7
+        assert gets[0]["raise_on_error"] is True
+
+    async def test_api_key_rejected_with_401_raises_auth_error_without_the_key(
+        self, monkeypatch, session_posts, captured_logs
+    ):
+        _record_gets(monkeypatch, httpx.Response(401, text="Unauthenticated"))
+
+        client = MetabaseApiClient()
+        await client.load(credential=_api_key_credential())
+        with pytest.raises(MetabaseApiKeyAuthError) as exc_info:
+            await client.test_connection()
+
+        err = exc_info.value
+        assert isinstance(err, AuthError)
+        assert err.code == "AUTH_METABASE_API_KEY"
+        assert err.message
+        assert API_KEY not in str(err)
+        assert API_KEY not in repr(err)
+        assert API_KEY not in captured_logs.getvalue()
+
+    async def test_api_key_denied_with_403_raises_permission_error_not_auth(
+        self, monkeypatch, session_posts, captured_logs
+    ):
+        _record_gets(monkeypatch, httpx.Response(403, text="Forbidden"))
+
+        client = MetabaseApiClient()
+        await client.load(credential=_api_key_credential())
+        with pytest.raises(MetabaseApiKeyPermissionError) as exc_info:
+            await client.test_connection()
+
+        err = exc_info.value
+        assert isinstance(err, AppPermissionDeniedError)
+        assert not isinstance(err, AuthError)
+        assert err.code == "PERMISSION_METABASE_API_KEY"
+        assert err.message
+        assert API_KEY not in str(err)
+        assert API_KEY not in captured_logs.getvalue()
+
+    async def test_api_key_probe_server_error_is_source_unavailable_not_auth(
+        self, monkeypatch, session_posts
+    ):
+        _record_gets(monkeypatch, httpx.Response(500, text="boom"))
+
+        client = MetabaseApiClient()
+        await client.load(credential=_api_key_credential())
+        with pytest.raises(SourceUnavailableError) as exc_info:
+            await client.test_connection()
+
+        assert not isinstance(exc_info.value, AuthError)
+        assert exc_info.value.http_status == 500
+        assert API_KEY not in str(exc_info.value)
+
+    async def test_api_key_probe_unreachable_host_is_source_unavailable(
+        self, monkeypatch, session_posts
+    ):
+        _record_gets(
+            monkeypatch,
+            HttpClientSourceUnavailableError(
+                message="HTTP GET /api/user/current failed: ConnectError",
+                network_error="ConnectError",
+            ),
+        )
+
+        client = MetabaseApiClient()
+        await client.load(credential=_api_key_credential())
+        with pytest.raises(SourceUnavailableError) as exc_info:
+            await client.test_connection()
+
+        assert not isinstance(exc_info.value, AuthError)
+
+    async def test_api_key_probe_connect_timeout_is_source_unavailable(
+        self, session_posts
+    ):
+        def _handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectTimeout("timed out", request=request)
+
+        client = MetabaseApiClient()
+        await client.load(credential=_api_key_credential(), timeout=1)
+        client.http_retry_transport = httpx.MockTransport(_handler)
+        try:
+            with pytest.raises(SourceUnavailableError) as exc_info:
+                await client.test_connection()
+        finally:
+            await client.close()
+
+        assert not isinstance(exc_info.value, AuthError)
+        assert API_KEY not in str(exc_info.value)
+
+
+class TestBasicModeUnchanged:
+    """A username + password credential still logs in through ``/api/session``."""
+
+    async def test_basic_credential_posts_session_and_sends_session_header(
+        self, session_posts
+    ):
+        client = MetabaseApiClient()
+        await client.load(
+            credential=MetabaseCredential(
+                host=HOST, port=PORT, username="u", password="p"
+            )
+        )
+
+        assert [p["url"] for p in session_posts] == [f"{HOST}:{PORT}/api/session"]
+        assert session_posts[0]["json_data"] == {"username": "u", "password": "p"}
+        assert client.http_headers["X-Metabase-Session"] == "sess-1"
+        assert "X-API-Key" not in client.http_headers
+        assert await client.test_connection() is True
+
+    async def test_legacy_nested_payload_without_auth_type_logs_in_as_basic(
+        self, session_posts
+    ):
+        credential = parse_metabase_credentials(
+            {"host": HOST, "port": PORT, "extra": {"username": "u", "password": "p"}}
+        )
+        assert credential.credential_type == "basic"
+
+        client = MetabaseApiClient()
+        await client.load(credential=credential)
+
+        assert [p["url"] for p in session_posts] == [f"{HOST}:{PORT}/api/session"]
+        assert client.http_headers["X-Metabase-Session"] == "sess-1"
+        assert "X-API-Key" not in client.http_headers

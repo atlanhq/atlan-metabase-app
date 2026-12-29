@@ -11,6 +11,7 @@ class MetabaseCredentialBody(CredentialBody):
     port: int = Field(default=443, alias="port")
     username: str = Field(default="", alias="username")
     password: str = Field(default="", alias="password")
+    api_key: str = Field(default="", alias="api_key")
 
 
 class MetabaseAgentCredentialBody(CredentialBody):

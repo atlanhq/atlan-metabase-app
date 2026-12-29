@@ -15,7 +15,12 @@ import time
 from typing import Any
 
 import msgspec
-from application_sdk.errors import AppError, AuthError, InvalidInputError
+from application_sdk.errors import (
+    AppError,
+    AppPermissionDeniedError,
+    AuthError,
+    InvalidInputError,
+)
 from application_sdk.errors.base import sanitize_cause_repr
 from application_sdk.handler import Handler
 from application_sdk.handler.contracts import (
@@ -39,6 +44,8 @@ from app.credentials import parse_metabase_credentials
 from app.errors import (
     MetabaseClientNotInitializedError,
     MetabaseCollectionAccessError,
+    MetabaseDashboardAccessError,
+    MetabaseDatabaseAccessError,
     MetabaseNativeQueryPermissionError,
     MetabaseSourceUnavailableError,
 )
@@ -118,7 +125,11 @@ class MetabaseHandler(Handler):
             finally:
                 await client.close()
         except Exception as exc:
-            logger.warning("Metabase auth failed", exc_info=True)
+            # No ``exc_info``: this ``try`` reads the credentials, so traceback
+            # frame locals could carry the password or API key under loguru's
+            # ``diagnose`` (F014). The sanitized cause is enough for an
+            # engineer; the typed error on the output is the customer's answer.
+            logger.debug("Metabase auth failed: %s", sanitize_cause_repr(exc))
             return AuthOutput(
                 status=AuthStatus.FAILED,
                 error=self._auth_failure(exc).to_failure_details(),
@@ -266,8 +277,9 @@ class MetabaseHandler(Handler):
         client for the remaining tiers; on failure ``client`` is ``None`` and a
         freshly-built client (if any) is closed here. Failures are attributed by
         type — malformed/absent credentials to ``InvalidInputError``, a rejected
-        session to the ``AuthError`` the client raised, anything else to
-        ``SourceUnavailableError``. This tier deliberately fails *closed*: unlike
+        session or API key to the ``AuthError`` the client raised, an API key
+        whose group may not use the API to its ``AppPermissionDeniedError``,
+        anything else to ``SourceUnavailableError``. This tier deliberately fails *closed*: unlike
         the whole-preflight wrapper, an unresolved client means extraction cannot
         run at all, so blocking with a typed error beats a mid-run crash.
         """
@@ -285,7 +297,7 @@ class MetabaseHandler(Handler):
                 ),
                 client,
             )
-        except (InvalidInputError, AuthError) as exc:
+        except (InvalidInputError, AuthError, AppPermissionDeniedError) as exc:
             # No ``exc_info`` here, unlike the other probes: this ``try`` reads
             # the credentials, so a traceback would carry the password in its
             # frame locals past every redaction under loguru's ``diagnose``
@@ -300,7 +312,7 @@ class MetabaseHandler(Handler):
         except Exception as exc:
             logger.debug("authenticationCheck failed: %s", sanitize_cause_repr(exc))
             # Typed inline rather than via ``_auth_failure``: the arm above
-            # already took its InvalidInputError / AuthError branch, so this is
+            # already took its typed-error branch, so this is
             # always the unreachable-host failure, carried out as typed data.
             check = self._failed_check(
                 "authenticationCheck",
@@ -334,7 +346,7 @@ class MetabaseHandler(Handler):
     @staticmethod
     def _auth_failure(exc: Exception) -> AppError:
         """Typed failure for the reachability + authentication tier."""
-        if isinstance(exc, (InvalidInputError, AuthError)):
+        if isinstance(exc, (InvalidInputError, AuthError, AppPermissionDeniedError)):
             return exc
         return MetabaseSourceUnavailableError(
             message="Could not reach the Metabase host.",
@@ -546,7 +558,12 @@ class MetabaseHandler(Handler):
             )
         except MetabaseSourceUnavailableError as exc:
             logger.debug("dashboardCountCheck failed", exc_info=True)
-            return MetabaseHandler._failed_check("dashboardCountCheck", exc, start)
+            error = (
+                MetabaseDashboardAccessError(cause=exc)
+                if exc.http_status == 403 and exc.endpoint == "/api/dashboard"
+                else exc
+            )
+            return MetabaseHandler._failed_check("dashboardCountCheck", error, start)
         except Exception as exc:
             logger.debug("dashboardCountCheck failed", exc_info=True)
             return MetabaseHandler._failed_check(
@@ -672,8 +689,13 @@ class MetabaseHandler(Handler):
             )
         except MetabaseSourceUnavailableError as exc:
             logger.debug("nativeQueryPermissionCheck failed", exc_info=True)
+            error = (
+                MetabaseDatabaseAccessError(cause=exc)
+                if exc.http_status == 403
+                else exc
+            )
             return MetabaseHandler._failed_check(
-                "nativeQueryPermissionCheck", exc, start
+                "nativeQueryPermissionCheck", error, start
             )
         except Exception as exc:
             logger.debug("nativeQueryPermissionCheck failed", exc_info=True)

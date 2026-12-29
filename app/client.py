@@ -1,29 +1,44 @@
-"""Metabase REST API client with session-token authentication."""
+"""Metabase REST API client with session-token or API-key authentication."""
 
 from __future__ import annotations
 
 from typing import Any, Optional
 
 from application_sdk.clients.base import BaseClient
+from application_sdk.credentials.types import ApiKeyCredential
 from application_sdk.observability.logger_adaptor import get_logger
 
 from app.constants import MetabaseUrls
 from app.contracts import MetabaseCredential
-from app.errors import MetabaseSessionAuthError, MetabaseSessionMissingError
+from app.credentials import parse_metabase_credentials
+from app.errors import (
+    MetabaseApiKeyAuthError,
+    MetabaseApiKeyPermissionError,
+    MetabaseSessionAuthError,
+    MetabaseSessionMissingError,
+    MetabaseSourceUnavailableError,
+)
 
 logger = get_logger(__name__)
 
 
 class MetabaseApiClient(BaseClient):
-    """Client for Metabase API interactions using session-token authentication.
+    """Client for Metabase API interactions.
 
-    Authentication flow (mirrors ``restCredentialTemplate`` curl):
+    Basic (username + password) flow, mirroring ``restCredentialTemplate`` curl:
 
     1. ``load()`` calls ``_authenticate()``, which POSTs credentials to
        ``/api/session`` and stores the returned session token.
     2. All subsequent requests include the header
        ``X-Metabase-Session: <token>`` via ``self.http_headers``.
     3. ``test_connection()`` verifies that a session token was obtained.
+
+    API-key flow, when the credential's ``credential_type`` is ``api_key``:
+
+    1. ``load()`` makes no login call; every request carries ``X-API-Key``
+       from the SDK's ``ApiKeyCredential.to_headers()``.
+    2. ``test_connection()`` probes ``GET /api/user/current``, bounded by
+       ``auth_timeout``: ``401`` is an auth failure, ``403`` a permission one.
     """
 
     #: Deadline for the session POST, in seconds. A class attribute, not set
@@ -32,30 +47,42 @@ class MetabaseApiClient(BaseClient):
     #: do that). ``load(timeout=...)`` overrides it per instance.
     auth_timeout: int = 30
 
+    #: True once ``load()`` saw an API-key credential. A class attribute for
+    #: the same reason as ``auth_timeout``: a client built directly is basic.
+    api_key_mode: bool = False
+
     async def load(self, **kwargs: Any) -> None:
         """Initialize the client with a typed ``MetabaseCredential``.
 
         Accepts either ``credential`` (preferred, typed) or ``credentials``
         (legacy dict). The legacy dict form is kept for backward compatibility
-        with tests; new code paths should pass the typed credential.
+        with tests; new code paths should pass the typed credential. It goes
+        through :func:`parse_metabase_credentials`, the same policy as the
+        handler and extraction paths, so an empty API-key selection raises
+        :class:`MetabaseApiKeyMissingError` before any request.
         """
         credential = kwargs.get("credential")
         if credential is None:
-            raw_credentials = kwargs.get("credentials", {})
-            if isinstance(raw_credentials, MetabaseCredential):
-                credential = raw_credentials
-            else:
-                credential = MetabaseCredential.model_validate(raw_credentials)
+            credential = parse_metabase_credentials(kwargs.get("credentials", {}))
 
         self.host: str = credential.host
         self.port: int = credential.port
         self.username: Optional[str] = credential.username
         self.password: Optional[str] = credential.password
         self.session_token: Optional[str] = None
+        self.api_key_mode = credential.credential_type == "api_key"
         # Preflight hands down what remains of ``PreflightInput.timeout_seconds``
         # so authentication is bounded by the gate's budget like every other
         # probe; every other caller keeps the class default.
         self.auth_timeout = int(kwargs.get("timeout", type(self).auth_timeout))
+
+        if self.api_key_mode:
+            self.http_headers = {
+                **ApiKeyCredential(api_key=credential.api_key).to_headers(),
+                "Content-Type": "application/json",
+            }
+            logger.info("MetabaseApiClient loaded for host: %s (API key)", self.host)
+            return
 
         await self._authenticate()
 
@@ -88,7 +115,17 @@ class MetabaseApiClient(BaseClient):
         logger.info("Metabase session token obtained successfully")
 
     async def test_connection(self) -> bool:
-        """Verify that authentication succeeded and a session token is held."""
+        """Verify that the client is authenticated.
+
+        Basic mode checks that a session token is held. API-key mode probes
+        ``GET /api/user/current`` with the key: a ``401`` raises
+        :class:`MetabaseApiKeyAuthError`, a ``403``
+        :class:`MetabaseApiKeyPermissionError`, and a host that does not answer
+        in ``auth_timeout`` a ``SourceUnavailableError`` from the SDK helper.
+        """
+        if self.api_key_mode:
+            await self._probe_api_key()
+            return True
         if not self.session_token:
             raise MetabaseSessionMissingError(
                 message="No session token available — authentication did not succeed",
@@ -96,6 +133,27 @@ class MetabaseApiClient(BaseClient):
                 principal=self.username,
             )
         return True
+
+    async def _probe_api_key(self) -> None:
+        """Make one authenticated request with the API key; raise typed on failure."""
+        response = await self.execute_http_get_request(
+            url=MetabaseUrls.current_user(self.host, self.port),
+            timeout=self.auth_timeout,
+            raise_on_error=True,
+        )
+        if response.status_code == 401:
+            raise MetabaseApiKeyAuthError(
+                auth_method="api-key", failure_reason=str(response.status_code)
+            )
+        if response.status_code == 403:
+            raise MetabaseApiKeyPermissionError(resource="/api/user/current")
+        if not response.is_success:
+            raise MetabaseSourceUnavailableError(
+                message=f"Metabase API-key check failed — HTTP {response.status_code}",
+                source_type="metabase",
+                endpoint="/api/user/current",
+                http_status=response.status_code,
+            )
 
     async def close(self) -> None:
         """Clear the session token and release the HTTP connection pool.

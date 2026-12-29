@@ -73,10 +73,12 @@
                 "properties": {
                   "auth-type": {
                     "enum": [
-                      "basic"
+                      "basic",
+                      "api_key"
                     ],
                     "enumNames": [
-                      "Basic"
+                      "Basic",
+                      "API Key"
                     ]
                   },
                   "basic": {
@@ -88,6 +90,17 @@
                         }
                       },
                       "password": {
+                        "default": "",
+                        "ui": {
+                          "widget": "",
+                          "placeholder": "Store Credential Path"
+                        }
+                      }
+                    }
+                  },
+                  "api_key": {
+                    "properties": {
+                      "api_key": {
                         "default": "",
                         "ui": {
                           "widget": "",

@@ -11,6 +11,7 @@ from application_sdk.handler.contracts import HandlerCredential
 
 from app.contracts import MetabaseInput
 from app.credentials import MetabaseCredential, parse_metabase_credentials
+from app.errors import MetabaseApiKeyMissingError
 
 
 class TestRouteCredentials:
@@ -177,3 +178,93 @@ class TestParseMetabaseCredentials:
     def test_unsupported_payload_type_raises(self):
         with pytest.raises(InvalidInputError, match="Unsupported credentials payload"):
             parse_metabase_credentials(42)  # type: ignore[arg-type]
+
+
+class TestApiKeyCredential:
+    """``api_key`` parsing and the credential's reported auth mode."""
+
+    KEY = "mb_synthetic_key_k1_7f3a9c"
+
+    def test_flat_api_key_is_read_and_selects_api_key_mode(self):
+        cred = parse_metabase_credentials({"host": "h", "api_key": self.KEY})
+        assert cred.api_key == self.KEY
+        assert cred.credential_type == "api_key"
+
+    def test_nested_extra_api_key_is_read(self):
+        cred = parse_metabase_credentials(
+            {"host": "h", "authType": "api_key", "extra": {"api_key": self.KEY}}
+        )
+        assert cred.api_key == self.KEY
+        assert cred.credential_type == "api_key"
+
+    def test_extra_prefixed_handler_credential_api_key_is_read(self):
+        raw = [
+            HandlerCredential(key="host", value="h"),
+            HandlerCredential(key="authType", value="api_key"),
+            HandlerCredential(key="extra.api_key", value=self.KEY),
+        ]
+        cred = parse_metabase_credentials(raw)
+        assert cred.host == "h"
+        assert cred.api_key == self.KEY
+        assert cred.credential_type == "api_key"
+
+    def test_extra_prefixed_inline_api_key_parses_after_expansion(self):
+        inp = MetabaseInput(
+            credentials=[
+                {"key": "host", "value": "http://x"},
+                {"key": "extra.api_key", "value": self.KEY},
+            ]
+        )
+        _, inline = route_credentials(inp)
+        cred = parse_metabase_credentials(expand_dotted_keys(inline))
+        assert cred.api_key == self.KEY
+        assert cred.credential_type == "api_key"
+
+    def test_no_api_key_is_basic(self):
+        cred = parse_metabase_credentials(
+            {"host": "h", "extra": {"username": "u", "password": "p"}}
+        )
+        assert cred.api_key == ""
+        assert cred.credential_type == "basic"
+
+    def test_empty_payload_is_basic(self):
+        assert parse_metabase_credentials({}).credential_type == "basic"
+
+    def test_null_api_key_without_auth_type_is_basic(self):
+        cred = parse_metabase_credentials(
+            {"host": "h", "username": "u", "password": "p", "api_key": None}
+        )
+        assert cred.api_key == ""
+        assert cred.credential_type == "basic"
+
+    def test_api_key_wins_over_username_and_password(self):
+        cred = parse_metabase_credentials(
+            {"host": "h", "username": "u", "password": "p", "api_key": self.KEY}
+        )
+        assert cred.credential_type == "api_key"
+
+    def test_typed_credential_reports_its_mode(self):
+        assert MetabaseCredential(api_key=self.KEY).credential_type == "api_key"
+        assert MetabaseCredential(username="u", password="p").credential_type == (
+            "basic"
+        )
+
+    @pytest.mark.parametrize("auth_key", ["authType", "auth-type", "auth_type"])
+    @pytest.mark.parametrize("api_key", [None, "", "   "])
+    def test_api_key_mode_without_a_key_raises_typed_missing_error(
+        self, auth_key, api_key
+    ):
+        raw = {"host": "h", auth_key: "api_key", "extra": {"api_key": api_key}}
+        with pytest.raises(MetabaseApiKeyMissingError) as exc_info:
+            parse_metabase_credentials(raw)
+        assert isinstance(exc_info.value, InvalidInputError)
+        assert exc_info.value.code == "INVALID_INPUT_METABASE_API_KEY"
+        assert exc_info.value.message
+
+    def test_api_key_mode_with_absent_key_field_raises_missing_error(self):
+        raw = [
+            HandlerCredential(key="host", value="h"),
+            HandlerCredential(key="authType", value="api_key"),
+        ]
+        with pytest.raises(MetabaseApiKeyMissingError):
+            parse_metabase_credentials(raw)

@@ -1,8 +1,12 @@
 """Unit tests for app.handler.MetabaseHandler (v3 typed contracts)."""
 
+import io
 import time
+from collections.abc import Iterator
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from application_sdk.handler.contracts import (
     AuthInput,
@@ -15,8 +19,16 @@ from application_sdk.handler.contracts import (
     PreflightStatus,
 )
 
+# Loguru's logger, where the app's ``get_logger`` output lands (see
+# tests/unit/test_preflight_conformance.py for why ``caplog`` would be vacuous).
+from application_sdk.observability import logger_adaptor
+
 from app.client import MetabaseApiClient
+from app.credentials import parse_metabase_credentials
 from app.errors import (
+    MetabaseApiKeyAuthError,
+    MetabaseApiKeyMissingError,
+    MetabaseApiKeyPermissionError,
     MetabaseCollectionAccessError,
     MetabaseNativeQueryPermissionError,
     MetabaseSessionAuthError,
@@ -816,3 +828,292 @@ class TestProbeTimeout:
         second = MetabaseHandler._probe_timeout(deadline - 10)
 
         assert second < first
+
+
+# =============================================================================
+# API-key credential mode
+# =============================================================================
+
+# Synthetic only, never a real key.
+API_KEY = "mb_synthetic_key_k1_7f3a9c"
+HOST = "http://metabase.invalid"
+PORT = 3000
+
+
+def _api_key_creds(api_key: str = API_KEY) -> list[HandlerCredential]:
+    """The ``[{key, value}]`` shape the HTTP layer sends for an API-key credential."""
+    return [
+        HandlerCredential(key="host", value=HOST),
+        HandlerCredential(key="port", value=str(PORT)),
+        HandlerCredential(key="authType", value="api_key"),
+        HandlerCredential(key="extra.api_key", value=api_key),
+    ]
+
+
+_COLLECTIONS = [
+    {"id": 1, "name": "Engineering", "personal_owner_id": None},
+    {"id": 2, "name": "Jane's Personal", "personal_owner_id": 9},
+]
+_DATABASES = {"data": [{"id": 1, "name": "warehouse", "native_permissions": "write"}]}
+
+
+class _FakeMetabase:
+    """Answers GETs by path, the way a Metabase reached with an API key would.
+
+    Installed in place of the SDK GET helper, the client's one network
+    boundary. ``requests`` is everything that crossed it.
+    """
+
+    def __init__(self, overrides: dict[str, httpx.Response] | None = None) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.responses: dict[str, httpx.Response] = {
+            "/api/user/current": httpx.Response(200, json={"id": 1}),
+            "/api/collection": httpx.Response(200, json=_COLLECTIONS),
+            "/api/database": httpx.Response(200, json=_DATABASES),
+            "/api/dashboard": httpx.Response(200, json=[{"collection_id": 1}]),
+            "/api/card": httpx.Response(200, json=[{"collection_id": 1}] * 2),
+        }
+        self.responses.update(overrides or {})
+
+    async def get(self, client, url, **kwargs):
+        path = httpx.URL(url).path
+        self.requests.append({"path": path, **kwargs})
+        return self.responses[path]
+
+
+@pytest.fixture
+def no_session_login(monkeypatch) -> list[str]:
+    """Record any session POST; API-key mode must never make one."""
+    posts: list[str] = []
+
+    async def _post(self, url, **kwargs):
+        posts.append(url)
+        return httpx.Response(200, json={"id": "sess-1"})
+
+    monkeypatch.setattr(MetabaseApiClient, "execute_http_post_request", _post)
+    return posts
+
+
+def _install(monkeypatch, fake: _FakeMetabase) -> None:
+    async def _get(self, url, **kwargs):
+        return await fake.get(self, url, **kwargs)
+
+    monkeypatch.setattr(MetabaseApiClient, "execute_http_get_request", _get)
+
+
+async def _api_key_client() -> MetabaseApiClient:
+    client = MetabaseApiClient()
+    await client.load(
+        credential=parse_metabase_credentials(_api_key_creds()), timeout=30
+    )
+    return client
+
+
+@pytest.fixture
+def captured_logs() -> Iterator[io.StringIO]:
+    buffer = io.StringIO()
+    sink = logger_adaptor.logger.add(buffer, level="DEBUG", format="{message}")
+    try:
+        yield buffer
+    finally:
+        logger_adaptor.logger.remove(sink)
+
+
+class TestApiKeyPreflight:
+    """``preflight_check`` with a client loaded from an API-key credential."""
+
+    async def test_api_key_client_runs_every_permission_tier(
+        self, monkeypatch, no_session_login
+    ):
+        fake = _FakeMetabase()
+        _install(monkeypatch, fake)
+        handler = MetabaseHandler(client=await _api_key_client())
+
+        result = await handler.preflight_check(
+            PreflightInput(credentials=_api_key_creds())
+        )
+
+        assert result.status == PreflightStatus.READY
+        assert [(c.name, c.passed) for c in result.checks] == [
+            ("authenticationCheck", True),
+            ("collectionCountCheck", True),
+            ("nativeQueryPermissionCheck", True),
+            ("dashboardCountCheck", True),
+            ("questionCountCheck", True),
+        ]
+        assert result.checks[1].message == "Total collections: 1"
+        assert result.checks[3].message == "Total dashboards: 1"
+        assert result.checks[4].message == "Total questions: 2"
+        assert {r["path"] for r in fake.requests} == {
+            "/api/user/current",
+            "/api/collection",
+            "/api/database",
+            "/api/dashboard",
+            "/api/card",
+        }
+        assert no_session_login == []
+
+    async def test_key_group_without_collection_access_names_the_collection_check(
+        self, monkeypatch, no_session_login
+    ):
+        fake = _FakeMetabase({"/api/collection": httpx.Response(403)})
+        _install(monkeypatch, fake)
+        handler = MetabaseHandler(client=await _api_key_client())
+
+        result = await handler.preflight_check(
+            PreflightInput(credentials=_api_key_creds())
+        )
+
+        assert result.status == PreflightStatus.NOT_READY
+        assert [c.name for c in result.checks] == [
+            "authenticationCheck",
+            "collectionCountCheck",
+        ]
+        err = result.checks[1].error
+        assert err is not None
+        assert err.code == MetabaseCollectionAccessError.code
+        assert err.category.name == "PERMISSION"
+        assert API_KEY not in err.message
+
+    async def test_key_group_without_native_query_names_the_native_query_check(
+        self, monkeypatch, no_session_login
+    ):
+        fake = _FakeMetabase(
+            {
+                "/api/database": httpx.Response(
+                    200,
+                    json={
+                        "data": [
+                            {"id": 1, "name": "warehouse", "native_permissions": "none"}
+                        ]
+                    },
+                )
+            }
+        )
+        _install(monkeypatch, fake)
+        handler = MetabaseHandler(client=await _api_key_client())
+
+        result = await handler.preflight_check(
+            PreflightInput(credentials=_api_key_creds())
+        )
+
+        assert result.status == PreflightStatus.NOT_READY
+        native = result.checks[2]
+        assert native.name == "nativeQueryPermissionCheck"
+        assert native.error is not None
+        assert native.error.code == MetabaseNativeQueryPermissionError.code
+        assert API_KEY not in native.error.message
+
+    async def test_probe_403_fails_authentication_with_typed_permission_error(
+        self, monkeypatch, no_session_login, captured_logs
+    ):
+        fake = _FakeMetabase({"/api/user/current": httpx.Response(403)})
+        _install(monkeypatch, fake)
+
+        result = await MetabaseHandler(client=None).preflight_check(
+            PreflightInput(credentials=_api_key_creds())
+        )
+
+        assert result.status == PreflightStatus.NOT_READY
+        assert [c.name for c in result.checks] == ["authenticationCheck"]
+        err = result.checks[0].error
+        assert err is not None
+        assert err.code == MetabaseApiKeyPermissionError.code
+        assert err.category.name == "PERMISSION"
+        assert API_KEY not in err.message
+        assert API_KEY not in captured_logs.getvalue()
+
+    async def test_probe_401_fails_authentication_without_the_key_in_logs(
+        self, monkeypatch, no_session_login, captured_logs
+    ):
+        fake = _FakeMetabase({"/api/user/current": httpx.Response(401)})
+        _install(monkeypatch, fake)
+
+        result = await MetabaseHandler(client=None).preflight_check(
+            PreflightInput(credentials=_api_key_creds())
+        )
+
+        assert result.status == PreflightStatus.NOT_READY
+        err = result.checks[0].error
+        assert err is not None
+        assert err.code == MetabaseApiKeyAuthError.code
+        assert err.category.name == "AUTH"
+        assert API_KEY not in err.message
+        assert API_KEY not in captured_logs.getvalue()
+
+    @pytest.mark.parametrize("api_key", ["", "   "])
+    async def test_api_key_mode_with_empty_key_fails_before_any_request(
+        self, monkeypatch, no_session_login, api_key
+    ):
+        fake = _FakeMetabase()
+        _install(monkeypatch, fake)
+
+        result = await MetabaseHandler(client=None).preflight_check(
+            PreflightInput(credentials=_api_key_creds(api_key=api_key))
+        )
+
+        assert result.status == PreflightStatus.NOT_READY
+        assert [c.name for c in result.checks] == ["authenticationCheck"]
+        assert result.checks[0].passed is False
+        assert result.checks[0].error is not None
+        assert result.checks[0].error.code == MetabaseApiKeyMissingError.code
+        assert fake.requests == []
+        assert no_session_login == []
+
+
+class TestApiKeyTestAuth:
+    """``test_auth`` with an API-key credential."""
+
+    async def test_auth_rejected_api_key_reports_the_auth_failure(self):
+        mock_client = MagicMock(spec=MetabaseApiClient)
+        mock_client.test_connection = AsyncMock(side_effect=MetabaseApiKeyAuthError())
+        handler = MetabaseHandler(client=mock_client)
+
+        result = await handler.test_auth(AuthInput(credentials=_api_key_creds()))
+
+        assert result.status == AuthStatus.FAILED
+        assert result.message == MetabaseApiKeyAuthError().message
+        assert result.error is not None
+        assert result.error.code == MetabaseApiKeyAuthError.code
+
+    async def test_auth_rejected_api_key_end_to_end_keeps_the_key_out_of_logs(
+        self, monkeypatch, no_session_login, captured_logs
+    ):
+        fake = _FakeMetabase({"/api/user/current": httpx.Response(401)})
+        _install(monkeypatch, fake)
+
+        result = await MetabaseHandler(client=None).test_auth(
+            AuthInput(credentials=_api_key_creds())
+        )
+
+        assert result.status == AuthStatus.FAILED
+        assert result.error is not None
+        assert result.error.code == MetabaseApiKeyAuthError.code
+        assert API_KEY not in result.message
+        assert API_KEY not in captured_logs.getvalue()
+        assert no_session_login == []
+
+    async def test_auth_api_key_without_group_access_is_a_permission_failure(
+        self, monkeypatch, no_session_login
+    ):
+        fake = _FakeMetabase({"/api/user/current": httpx.Response(403)})
+        _install(monkeypatch, fake)
+
+        result = await MetabaseHandler(client=None).test_auth(
+            AuthInput(credentials=_api_key_creds())
+        )
+
+        assert result.status == AuthStatus.FAILED
+        assert result.error is not None
+        assert result.error.code == MetabaseApiKeyPermissionError.code
+        assert API_KEY not in result.message
+
+    async def test_auth_accepted_api_key_succeeds(self, monkeypatch, no_session_login):
+        _install(monkeypatch, _FakeMetabase())
+
+        result = await MetabaseHandler(client=None).test_auth(
+            AuthInput(credentials=_api_key_creds())
+        )
+
+        assert result.status == AuthStatus.SUCCESS
+        assert no_session_login == []
