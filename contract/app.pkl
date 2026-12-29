@@ -437,6 +437,7 @@ uiConfig {
         // ``app/generated/manifest.json``'s ``dag.extract.inputs.args``
         // as long as this widget is declared.
         ["agent-json"] = new Widgets.AgentSelector {
+          allowTestAuthentication = true
           title = ""
           placeholderText = "Agent JSON"
           agentConfigEntries = agentConfig
@@ -510,7 +511,7 @@ uiConfig {
     }
     new Widgets.UIRule {
       whenInputs { ["extraction-method"] = "agent" }
-      required { "agent-json"; "include-collections" }
+      required { "agent-json"; "include-collections"; "preflight-check" }
     }
   }
 }
