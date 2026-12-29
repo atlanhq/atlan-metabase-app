@@ -40,13 +40,18 @@ import os
 os.environ.setdefault("ATLAN_APPLICATION_NAME", "metabase")
 os.environ.setdefault("ATLAN_DEPLOYMENT_NAME", "ci")
 
+import httpx  # noqa: E402
 import msgspec  # noqa: E402
 import time  # noqa: E402
 from collections.abc import Iterator  # noqa: E402
 from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
-from application_sdk.credentials.ref import CredentialRef, basic_ref  # noqa: E402
+from application_sdk.credentials.ref import (  # noqa: E402
+    CredentialRef,
+    api_key_ref,
+    basic_ref,
+)
 from application_sdk.observability.logger_adaptor import get_logger  # noqa: E402
 from application_sdk.testing.integration.fixtures import *  # noqa: E402, F403
 from application_sdk.testing.integration.fixtures import AppExecutor  # noqa: E402
@@ -85,21 +90,67 @@ def integration_source(metabase_credentials: dict[str, Any]) -> dict[str, Any]:
 
 
 CREDENTIAL_NAME = "metabase-basic-cred"
+API_KEY_CREDENTIAL_NAME = "metabase-apikey-cred"
+
+# Group 2 is "Administrators" in a freshly set-up Metabase (1 is "All Users"),
+# so the key can read everything the seeded admin can.
+_ADMINISTRATORS_GROUP_ID = 2
 
 
 @pytest.fixture(scope="session")
-def integration_secrets(metabase_credentials: dict[str, Any]) -> dict[str, str]:
-    """Seed ``MockSecretStore`` with the testcontainer's basic credential."""
+def metabase_api_key(metabase_credentials: dict[str, Any]) -> str:
+    """An API key created on the seeded admin, for the API-key auth tests.
+
+    Metabase only reveals the key (``unmasked_key``) in the creation response,
+    so it is made once per session and handed to the secret store seed.
+    """
+    base_url = f"{metabase_credentials['host']}:{metabase_credentials['port']}"
+    with httpx.Client(base_url=base_url, timeout=30) as http:
+        login = http.post(
+            "/api/session",
+            json={
+                "username": metabase_credentials["username"],
+                "password": metabase_credentials["password"],
+            },
+        )
+        login.raise_for_status()
+        created = http.post(
+            "/api/api-key",
+            json={
+                "name": "integration-api-key",
+                "group_id": _ADMINISTRATORS_GROUP_ID,
+            },
+            headers={"X-Metabase-Session": login.json()["id"]},
+        )
+        created.raise_for_status()
+        return str(created.json()["unmasked_key"])
+
+
+@pytest.fixture(scope="session")
+def integration_secrets(
+    metabase_credentials: dict[str, Any], metabase_api_key: str
+) -> dict[str, str]:
+    """Seed ``MockSecretStore`` with a basic and an API-key credential."""
+    host = str(metabase_credentials["host"])
+    port = str(metabase_credentials["port"])
     return {
         CREDENTIAL_NAME: msgspec.json.encode(
             {
-                "host": str(metabase_credentials["host"]),
-                "port": str(metabase_credentials["port"]),
+                "host": host,
+                "port": port,
                 "username": str(metabase_credentials["username"]),
                 "password": str(metabase_credentials["password"]),
                 "authType": "basic",
             }
-        ).decode()
+        ).decode(),
+        API_KEY_CREDENTIAL_NAME: msgspec.json.encode(
+            {
+                "host": host,
+                "port": port,
+                "authType": "api_key",
+                "api_key": metabase_api_key,
+            }
+        ).decode(),
     }
 
 
@@ -107,6 +158,12 @@ def integration_secrets(metabase_credentials: dict[str, Any]) -> dict[str, str]:
 def metabase_credential_ref() -> CredentialRef:
     """Named ref matching the ``integration_secrets`` seed."""
     return basic_ref(CREDENTIAL_NAME)
+
+
+@pytest.fixture(scope="session")
+def metabase_api_key_credential_ref() -> CredentialRef:
+    """Named ref to the API-key entry of the ``integration_secrets`` seed."""
+    return api_key_ref(API_KEY_CREDENTIAL_NAME)
 
 
 @pytest.fixture(scope="session")
