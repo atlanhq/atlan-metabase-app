@@ -237,11 +237,51 @@ class TestApiKeyCredential:
         assert cred.api_key == ""
         assert cred.credential_type == "basic"
 
-    def test_api_key_wins_over_username_and_password(self):
+    def test_without_auth_type_a_key_selects_api_key_mode(self):
         cred = parse_metabase_credentials(
             {"host": "h", "username": "u", "password": "p", "api_key": self.KEY}
         )
         assert cred.credential_type == "api_key"
+
+    @pytest.mark.parametrize("auth_key", ["authType", "auth-type", "auth_type"])
+    @pytest.mark.parametrize("key_in_extra", [False, True])
+    def test_explicit_basic_ignores_a_leftover_api_key(self, auth_key, key_in_extra):
+        creds = {"username": "u", "password": "p", "api_key": self.KEY}
+        raw = {
+            "host": "h",
+            auth_key: "basic",
+            **({"extra": creds} if key_in_extra else creds),
+        }
+        cred = parse_metabase_credentials(raw)
+        assert cred.credential_type == "basic"
+        assert cred.api_key == ""
+        assert cred.username == "u"
+
+    @pytest.mark.parametrize("auth_key", ["authType", "auth-type", "auth_type"])
+    def test_explicit_api_key_type_selects_api_key_mode_with_basic_fields_set(
+        self, auth_key
+    ):
+        cred = parse_metabase_credentials(
+            {
+                "host": "h",
+                auth_key: "api_key",
+                "extra": {"username": "u", "password": "p", "api_key": self.KEY},
+            }
+        )
+        assert cred.credential_type == "api_key"
+        assert cred.api_key == self.KEY
+
+    def test_handler_credential_basic_ignores_a_leftover_api_key(self):
+        raw = [
+            HandlerCredential(key="host", value="h"),
+            HandlerCredential(key="authType", value="basic"),
+            HandlerCredential(key="extra.username", value="u"),
+            HandlerCredential(key="extra.password", value="p"),
+            HandlerCredential(key="extra.api_key", value=self.KEY),
+        ]
+        cred = parse_metabase_credentials(raw)
+        assert cred.credential_type == "basic"
+        assert cred.api_key == ""
 
     def test_typed_credential_reports_its_mode(self):
         assert MetabaseCredential(api_key=self.KEY).credential_type == "api_key"

@@ -39,8 +39,11 @@ class MetabaseCredential(BasicCredential, frozen=True):
     - ``basic``: ``username`` + ``password``, exchanged for a session token
       through ``POST /api/session``.
     - ``api_key``: a non-empty ``api_key``, sent as ``X-API-Key`` on every
-      request with no login call. A key wins over a username and password set
-      on the same credential.
+      request with no login call.
+
+    The credential's auth type decides the mode when it is set: an explicit
+    ``basic`` ignores any ``api_key`` on the credential. Only a credential with
+    no auth type falls back to "key present means API key".
 
     ``host`` is stored with its protocol prefix (e.g.
     ``https://acme.metabaseapp.com``) — the v2 ``restCredentialTemplate``
@@ -85,9 +88,11 @@ def parse_metabase_credentials(
     - ``MetabaseCredential`` — already-typed credential, returned as-is.
 
     Empty/missing fields fall through to the model defaults. ``api_key`` is
-    read flat or from ``extra`` like every other field. A credential whose auth
-    type (``authType`` / ``auth-type`` / ``auth_type``) is ``api_key`` but whose
-    key is empty raises :class:`MetabaseApiKeyMissingError` before any request.
+    read flat or from ``extra`` like every other field. The credential's auth
+    type (``authType`` / ``auth-type`` / ``auth_type``) decides the mode when
+    set: ``api_key`` with an empty key raises :class:`MetabaseApiKeyMissingError`
+    before any request, and ``basic`` drops any leftover key. With no auth type,
+    a present key selects API-key mode.
     """
     if isinstance(raw, MetabaseCredential):
         return raw
@@ -146,8 +151,11 @@ def parse_metabase_credentials(
     api_key = str(flat.get("api_key", "") or "").strip()
     # No form schema here, so no declared default: only the credential's own
     # authType / auth-type / auth_type (first non-empty) selects the mode.
-    if selected_auth_type(flat, {}) == "api_key" and not api_key:
+    auth_type = selected_auth_type(flat, {})
+    if auth_type == "api_key" and not api_key:
         raise MetabaseApiKeyMissingError(field="api_key")
+    if auth_type == "basic":
+        api_key = ""
 
     return MetabaseCredential(
         host=str(flat.get("host", "") or ""),
