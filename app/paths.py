@@ -26,16 +26,17 @@ PROCESSED_DIR = "processed"
 TRANSFORMED_DIR = "transformed"
 
 
-def task_scratch_dir(task_name: str) -> str:
+def task_scratch_dir(task_name: str, run_scratch_dir: str) -> str:
     """Create and return a fresh local scratch directory for one task invocation.
 
     A task needs *a* writable directory on its own pod, not the producer's,
-    so it makes one rather than receiving a path through its contract (the
-    same shape as ``atlan-openapi-app``'s ``tempfile.mkdtemp`` per task).
-    A new directory per invocation also means a retried activity never
-    appends to a previous attempt's files.
+    so it makes one rather than receiving a path through its contract. The
+    SDK-managed run directory is its parent, keeping the files under the
+    run's cleanup and object-store mapping. A new directory per invocation
+    also means a retried activity never appends to a previous attempt's files.
     """
-    return tempfile.mkdtemp(prefix=f"atlan-metabase-{task_name}-")
+    os.makedirs(run_scratch_dir, exist_ok=True)
+    return tempfile.mkdtemp(prefix=f"atlan-metabase-{task_name}-", dir=run_scratch_dir)
 
 
 def raw_file(output_path: str, name: str) -> str:

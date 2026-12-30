@@ -20,7 +20,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import obstore
 import pytest
-from application_sdk.app.context import AppContext
+from application_sdk.app import AppContext
 from application_sdk.contracts.base import OutputStatus
 from application_sdk.contracts.storage import (
     DeclaredFile,
@@ -209,6 +209,29 @@ def app_with_mock_client():
     return app
 
 
+@pytest.fixture(autouse=True)
+def _app_run_scratch(monkeypatch, tmp_path):
+    """Give direct task calls an SDK run context and isolated staging root."""
+    from tempfile import TemporaryDirectory
+
+    from application_sdk import constants
+    from application_sdk.app import App
+
+    with TemporaryDirectory(prefix="metabase-sdk-", dir=tmp_path.parent) as root:
+        monkeypatch.setattr(constants, "TEMPORARY_PATH", root)
+        monkeypatch.setattr(
+            App,
+            "_context",
+            AppContext(
+                app_name="metabase",
+                app_version="test",
+                run_id=f"run-{tmp_path.name}",
+                workflow_id=f"wf-{tmp_path.name}",
+            ),
+        )
+        yield
+
+
 @pytest.fixture
 def fetch_input(tmp_path):
     return FetchInput(inline_credentials={"host": "h"})
@@ -309,6 +332,75 @@ class TestExtractTasks:
             out = await app_with_mock_client.extract_databases(fetch_input)
         assert out.record_count == 1
         assert out.typename == "databases"
+
+
+@pytest.mark.asyncio
+async def test_extract_task_output_persists_under_run_scratch(monkeypatch):
+    """SDK FileReference persistence handles task output from run scratch."""
+    from types import SimpleNamespace
+
+    from application_sdk import constants
+    from application_sdk.storage import get_bytes
+    from application_sdk.storage.file_ref_sync import persist_file_refs
+
+    from app.client import MetabaseApiClient
+
+    records = [
+        {"id": 1, "name": "Finance", "archived": False},
+        {"id": None, "name": "", "location": None},
+        {},
+    ]
+    store = MemoryStore()
+    app = MetabaseApp()
+    app._context = AppContext(
+        app_name="metabase",
+        app_version="test",
+        run_id="run-sdk-wrapper",
+        workflow_id="wf-sdk-wrapper",
+    )
+
+    async def fake_post(self, **kwargs):
+        return SimpleNamespace(
+            is_success=True, status_code=200, json=lambda: {"id": "session"}
+        )
+
+    async def fake_get(self, **kwargs):
+        return SimpleNamespace(is_success=True, status_code=200, json=lambda: records)
+
+    monkeypatch.setattr(MetabaseApiClient, "execute_http_post_request", fake_post)
+    monkeypatch.setattr(MetabaseApiClient, "execute_http_get_request", fake_get)
+
+    run_scratch_dir = Path(app.run_scratch_dir)
+    output_path = run_scratch_dir.relative_to(Path(constants.TEMPORARY_PATH)).as_posix()
+
+    async def run_task_with_sdk_persistence():
+        result = await app.extract_collections(
+            FetchInput(
+                inline_credentials={
+                    "host": "https://metabase.invalid",
+                    "username": "unit",
+                    "password": "secret",
+                }
+            )
+        )
+        return await persist_file_refs(store, result, output_path=output_path)
+
+    out = await run_task_with_sdk_persistence()
+
+    assert out.record_count == len(records)
+    assert out.output_file is not None and out.output_file.is_durable
+    assert out.output_file.storage_path is not None
+    assert out.output_file.storage_path.startswith(
+        "artifacts/apps/metabase/workflows/wf-sdk-wrapper/run-sdk-wrapper/"
+    )
+    local_file = Path(out.output_file.local_path or "")
+    assert run_scratch_dir in local_file.parents
+    expected = b"".join(msgspec.json.encode(record) + b"\n" for record in records)
+    assert local_file.read_bytes() == expected
+    assert (
+        await get_bytes(out.output_file.storage_path, store=store, normalize=False)
+        == expected
+    )
 
 
 class TestFilterDataTask:

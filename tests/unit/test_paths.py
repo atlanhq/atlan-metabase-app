@@ -22,16 +22,15 @@ def test_constants_match_layout_used_by_tasks():
     assert TRANSFORMED_DIR == "transformed"
 
 
-def test_task_scratch_dir_is_fresh_per_call(tmp_path, monkeypatch):
-    """Two invocations never share a directory, so a retry cannot append to
-    a previous attempt's files and no task can lean on another's disk."""
-    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
-    first = task_scratch_dir("extract-collections")
-    second = task_scratch_dir("extract-collections")
+def test_task_scratch_dir_is_fresh_per_call(tmp_path):
+    """A retry gets a fresh directory under the SDK-managed run scratch root."""
+    run_scratch_dir = tmp_path / "run"
+    first = task_scratch_dir("extract-collections", str(run_scratch_dir))
+    second = task_scratch_dir("extract-collections", str(run_scratch_dir))
     assert first != second
     for d in (first, second):
         assert Path(d).is_dir()
-        assert Path(d).parent == tmp_path
+        assert Path(d).parent == run_scratch_dir
         assert Path(d).name.startswith("atlan-metabase-extract-collections-")
 
 
