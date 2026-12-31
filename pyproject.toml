@@ -46,8 +46,9 @@ test = [
 ]
 
 [tool.poe.tasks]
-# Regenerate contract artifacts from contract/app.pkl into app/generated/.
-generate = "bash -c 'cd contract && pkl eval -m generated app.pkl && cp -R generated/. .. && rm -rf generated'"
+# Regenerate atlan.yaml, app.yaml and app/generated/ from contract/app.pkl. The
+# SDK runs the pkl and ruff versions it pins, so no version belongs here.
+generate = "python -m application_sdk.dev.pkl generate"
 
 # Dapr + Temporal local-dev tasks required by `atlan app run`.
 start-dapr = "dapr run --enable-api-logging --log-level debug --app-id app --app-port 3000 --scheduler-host-address '' --placement-host-address '' --max-body-size 1024Mi --dapr-http-port 3500 --dapr-grpc-port 50001 --resources-path components"
