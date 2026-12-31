@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.5.3 (December 31, 2026)
+
+Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.5.2...v2.5.3
+
+### Chores
+
+- lock file maintenance (#984) (by @atlan-app-fleet[bot] in [8160517](https://github.com/atlanhq/atlan-metabase-app/commit/8160517))
+
+
 ## v2.5.2 (December 30, 2026)
 
 Full Changelog: https://github.com/atlanhq/atlan-metabase-app/compare/v2.5.1...v2.5.2
