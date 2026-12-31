@@ -66,6 +66,7 @@
           "help": "",
           "placeholder": "Agent JSON",
           "grid": 8,
+          "showTestAuthentication": true,
           "agentConfigs": [
             [
               "atlan-connectors-metabase",
@@ -212,7 +213,8 @@
         },
         "required": [
           "agent-json",
-          "include-collections"
+          "include-collections",
+          "preflight-check"
         ]
       }
     ],
