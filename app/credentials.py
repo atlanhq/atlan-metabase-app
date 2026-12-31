@@ -20,18 +20,31 @@ from __future__ import annotations
 from typing import Any
 
 import msgspec
+from application_sdk.credentials.requirements import selected_auth_type
 from application_sdk.credentials.types import BasicCredential
 from application_sdk.handler.contracts import HandlerCredential
 from application_sdk.observability.logger_adaptor import get_logger
 from pydantic import ConfigDict
 
-from app.errors import UnsupportedCredentialsPayloadError
+from app.errors import MetabaseApiKeyMissingError, UnsupportedCredentialsPayloadError
 
 logger = get_logger(__name__)
 
 
 class MetabaseCredential(BasicCredential, frozen=True):
-    """Username + password credential plus Metabase host/port.
+    """Metabase host/port plus either username + password or an API key.
+
+    Two auth modes, reported by :attr:`credential_type`:
+
+    - ``basic``: ``username`` + ``password``, exchanged for a session token
+      through ``POST /api/session``.
+    - ``api_key``: a non-empty ``api_key``, sent as ``X-API-Key`` on every
+      request with no login call. The credential form sends the key as
+      ``password`` under ``authType=api_key``; the parser moves it here.
+
+    The credential's auth type decides the mode when it is set: an explicit
+    ``basic`` ignores any ``api_key`` on the credential. Only a credential with
+    no auth type falls back to "key present means API key".
 
     ``host`` is stored with its protocol prefix (e.g.
     ``https://acme.metabaseapp.com``) — the v2 ``restCredentialTemplate``
@@ -48,10 +61,11 @@ class MetabaseCredential(BasicCredential, frozen=True):
     # constructed empty (e.g. as a default_factory) and populated later.
     username: str = ""
     password: str = ""
+    api_key: str = ""
 
     @property
     def credential_type(self) -> str:  # type: ignore[override]
-        return "basic"
+        return "api_key" if self.api_key else "basic"
 
 
 def parse_metabase_credentials(
@@ -74,7 +88,14 @@ def parse_metabase_credentials(
       credential-ref path produces.
     - ``MetabaseCredential`` — already-typed credential, returned as-is.
 
-    Empty/missing fields fall through to the model defaults.
+    Empty/missing fields fall through to the model defaults. ``api_key`` is
+    read flat or from ``extra`` like every other field; in ``api_key`` mode the
+    key may instead arrive as ``password`` (what the credential form sends), in
+    which case ``username`` and ``password`` are cleared. The credential's auth
+    type (``authType`` / ``auth-type`` / ``auth_type``) decides the mode when
+    set: ``api_key`` with an empty key raises :class:`MetabaseApiKeyMissingError`
+    before any request, and ``basic`` drops any leftover key. With no auth type,
+    a present key selects API-key mode.
     """
     if isinstance(raw, MetabaseCredential):
         return raw
@@ -130,9 +151,26 @@ def parse_metabase_credentials(
         )
         port = 443
 
+    api_key = str(flat.get("api_key", "") or "").strip()
+    # No form schema here, so no declared default: only the credential's own
+    # authType / auth-type / auth_type (first non-empty) selects the mode.
+    auth_type = selected_auth_type(flat, {})
+    username = str(flat.get("username", "") or "")
+    password = str(flat.get("password", "") or "")
+    if auth_type == "api_key":
+        # The form delivers the key as the auth option's ``password`` field.
+        api_key = api_key or password.strip()
+        if not api_key:
+            raise MetabaseApiKeyMissingError(field="api_key")
+        # The key must never be treated as a login password.
+        username = password = ""
+    elif auth_type == "basic":
+        api_key = ""
+
     return MetabaseCredential(
         host=str(flat.get("host", "") or ""),
         port=port,
-        username=str(flat.get("username", "") or ""),
-        password=str(flat.get("password", "") or ""),
+        username=username,
+        password=password,
+        api_key=api_key,
     )

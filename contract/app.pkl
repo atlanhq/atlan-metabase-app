@@ -337,6 +337,19 @@ credentialAuthOptions {
       }
     }
   }
+  ["api_key"] = new AuthOption {
+    label = "API Key"
+    fields {
+      new FieldSpec {
+        name = "password"
+        displayName = "API Key"
+        placeholder = "Metabase API key"
+        helpText = "A Metabase API key. The connector reads with the permissions of the key's group."
+        sensitive = true
+        width = 8
+      }
+    }
+  }
 }
 
 // ---- Agent (SDR) credential config -----------------------------------
@@ -346,7 +359,7 @@ credentialAuthOptions {
 // = direct``) OR via a self-deployed agent that fetches creds from the
 // customer's own secret store (``extraction-method = agent``).
 //
-// Mirrors atlan-mysql-app's pattern but stripped to basic-auth only —
+// Mirrors atlan-mysql-app's pattern but stripped to basic and API-key auth —
 // Metabase's REST API has no IAM / role-arn auth surface, so the iam_user /
 // iam_role blocks mysql carries don't apply. The ``Store Credential Path``
 // placeholders signal to the agent UI that the operator should paste a vault
@@ -365,8 +378,8 @@ local agentConfig: Listing = new {
     new Mapping {
       ["properties"] = new Mapping {
         ["auth-type"] = new Mapping {
-          ["enum"] = new Listing { "basic" }
-          ["enumNames"] = new Listing { "Basic" }
+          ["enum"] = new Listing { "basic"; "api_key" }
+          ["enumNames"] = new Listing { "Basic"; "API Key" }
         }
         ["basic"] = new Mapping {
           ["properties"] = new Mapping {
@@ -374,6 +387,17 @@ local agentConfig: Listing = new {
               ["default"] = ""
               ["ui"] = new Mapping { ["placeholder"] = "Store Credential Path" }
             }
+            ["password"] = new Mapping {
+              ["default"] = ""
+              ["ui"] = new Mapping {
+                ["widget"] = ""
+                ["placeholder"] = "Store Credential Path"
+              }
+            }
+          }
+        }
+        ["api_key"] = new Mapping {
+          ["properties"] = new Mapping {
             ["password"] = new Mapping {
               ["default"] = ""
               ["ui"] = new Mapping {

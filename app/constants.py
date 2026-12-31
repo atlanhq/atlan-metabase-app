@@ -24,6 +24,23 @@ class MetabaseUrls:
         return f"{host}:{port}/api/session"
 
     @staticmethod
+    def current_user(host: str, port: int) -> str:
+        """Build the URL for the Metabase current-user endpoint.
+
+        The API-key authentication probe: any authenticated caller may read it,
+        so a ``401`` means the key was rejected and a ``403`` means its group
+        may not use the API.
+
+        Args:
+            host: Full host URL including protocol.
+            port: TCP port.
+
+        Returns:
+            Full URL string for ``GET /api/user/current``.
+        """
+        return f"{host}:{port}/api/user/current"
+
+    @staticmethod
     def collection(host: str, port: int) -> str:
         """Build the URL for the Metabase collection list endpoint.
 
