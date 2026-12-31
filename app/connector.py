@@ -237,7 +237,7 @@ class MetabaseApp(App):
     async def extract_collections(self, input: FetchInput) -> FetchOutput:
         """Fetch all collections → ``raw/collections/result-0.json``."""
         client = await self._build_client(input)
-        scratch = task_scratch_dir("extract-collections")
+        scratch = task_scratch_dir("extract-collections", self.run_scratch_dir)
         records = await fetch_collections_summaries(client, scratch)
         out = raw_file(scratch, "collections")
         await self.run_in_thread(write_jsonl, out, records)
@@ -253,7 +253,7 @@ class MetabaseApp(App):
     async def extract_dashboards(self, input: FetchInput) -> FetchOutput:
         """Fetch dashboard summaries → ``raw/dashboards/result-0.json``."""
         client = await self._build_client(input)
-        scratch = task_scratch_dir("extract-dashboards")
+        scratch = task_scratch_dir("extract-dashboards", self.run_scratch_dir)
         records = await fetch_dashboards_summaries(client, scratch)
         out = raw_file(scratch, "dashboards")
         await self.run_in_thread(write_jsonl, out, records)
@@ -269,7 +269,7 @@ class MetabaseApp(App):
     async def extract_questions(self, input: FetchInput) -> FetchOutput:
         """Fetch question (card) summaries → ``raw/questions/result-0.json``."""
         client = await self._build_client(input)
-        scratch = task_scratch_dir("extract-questions")
+        scratch = task_scratch_dir("extract-questions", self.run_scratch_dir)
         records = await fetch_questions_summaries(client, scratch)
         out = raw_file(scratch, "questions")
         await self.run_in_thread(write_jsonl, out, records)
@@ -285,7 +285,7 @@ class MetabaseApp(App):
     async def extract_databases(self, input: FetchInput) -> FetchOutput:
         """Fetch database summaries → ``raw/databases/result-0.json``."""
         client = await self._build_client(input)
-        scratch = task_scratch_dir("extract-databases")
+        scratch = task_scratch_dir("extract-databases", self.run_scratch_dir)
         records = await fetch_databases_summaries(client, scratch)
         out = raw_file(scratch, "databases")
         await self.run_in_thread(write_jsonl, out, records)
@@ -330,7 +330,7 @@ class MetabaseApp(App):
         filtered_dashboards = filter_dashboards(raw_dashboards, accepted_ids)
         filtered_questions = filter_questions(raw_questions, accepted_ids)
 
-        scratch = task_scratch_dir("filter-data")
+        scratch = task_scratch_dir("filter-data", self.run_scratch_dir)
         c_out = raw_file(scratch, "collections_filtered")
         d_out = raw_file(scratch, "dashboards_filtered")
         q_out = raw_file(scratch, "questions_filtered")
@@ -379,7 +379,9 @@ class MetabaseApp(App):
             "extract_individual_dashboards: fetching detail for %d dashboards",
             len(filtered_dashboards),
         )
-        scratch = task_scratch_dir("extract-individual-dashboards")
+        scratch = task_scratch_dir(
+            "extract-individual-dashboards", self.run_scratch_dir
+        )
         records = await fetch_dashboards_details(client, filtered_dashboards, scratch)
         out = raw_file(scratch, "dashboard_details")
         await self.run_in_thread(write_jsonl, out, records)
@@ -406,7 +408,7 @@ class MetabaseApp(App):
             "extract_individual_databases: fetching metadata for %d databases",
             len(databases),
         )
-        scratch = task_scratch_dir("extract-individual-databases")
+        scratch = task_scratch_dir("extract-individual-databases", self.run_scratch_dir)
         records = await fetch_databases_details(client, databases, scratch)
         out = raw_file(scratch, "database_metadata")
         await self.run_in_thread(write_jsonl, out, records)
@@ -433,7 +435,7 @@ class MetabaseApp(App):
             "fetch_question_queries_activity: fetching queries for %d questions",
             len(questions),
         )
-        scratch = task_scratch_dir("fetch-question-queries")
+        scratch = task_scratch_dir("fetch-question-queries", self.run_scratch_dir)
         records = await fetch_question_queries(client, questions, scratch)
         out = raw_file(scratch, "question_queries")
         await self.run_in_thread(write_jsonl, out, records)
@@ -509,7 +511,7 @@ class MetabaseApp(App):
             connection_qualified_name=input.connection_qualified_name,
         )
 
-        scratch = task_scratch_dir("process-metabaseprocess")
+        scratch = task_scratch_dir("process-metabaseprocess", self.run_scratch_dir)
         c_out = processed_file(scratch, "collections")
         d_out = processed_file(scratch, "dashboards")
         q_out = processed_file(scratch, "questions")
@@ -559,7 +561,9 @@ class MetabaseApp(App):
         """
         if not input.residual_files:
             return CollectResidualsOutput()
-        residual_dir = os.path.join(task_scratch_dir("collect-residuals"), RESIDUAL_DIR)
+        residual_dir = os.path.join(
+            task_scratch_dir("collect-residuals", self.run_scratch_dir), RESIDUAL_DIR
+        )
         for producer, ref in sorted(input.residual_files.items()):
             await self.run_in_thread(
                 _copy_file,
@@ -620,7 +624,9 @@ class MetabaseApp(App):
             return TransformTaskOutput(typename=typename, record_count=0)
 
         out_file = transformed_file(
-            task_scratch_dir("transform-data"), typename, input.chunk_start
+            task_scratch_dir("transform-data", self.run_scratch_dir),
+            typename,
+            input.chunk_start,
         )
         os.makedirs(os.path.dirname(out_file), exist_ok=True)
 
@@ -661,7 +667,9 @@ class MetabaseApp(App):
         self, input: LineageInputTaskInput
     ) -> LineageInputTaskOutput:
         """Write one Keifu record per SQL-backed question to ``lineage-input/``."""
-        lineage_dir = os.path.join(task_scratch_dir("lineage-input"), "lineage-input")
+        lineage_dir = os.path.join(
+            task_scratch_dir("lineage-input", self.run_scratch_dir), "lineage-input"
+        )
         count = await self.run_in_thread(
             _write_lineage_input,
             os.path.join(lineage_dir, "chunk-0.json"),
